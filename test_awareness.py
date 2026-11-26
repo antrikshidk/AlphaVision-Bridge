@@ -302,6 +302,7 @@ class TestBrainStateMachine(unittest.TestCase):
         brain, _, _ = self._make_brain()
         brain._state.last_speech_timestamp = time.time() - 6 * 60  # 6 min ago
         brain._state.last_dramatic_event   = time.time() - 200
+        brain._state.last_chat_timestamp   = 0.0
         brain._state.user_state = "focused"
         self.assertTrue(brain._should_speak(time.time()))
 
@@ -1294,6 +1295,28 @@ class TestConfigSyncAndSpontaneousToggle(unittest.TestCase):
         self.assertIn("SettingsHandlerToggles", ps1_src)
         self.assertIn("enableDiscordRPCToggle", ps1_src)
         self.assertIn("AttachBelow", ps1_src)
+
+    def test_unity_chat_scroll_fade_wiring(self):
+        """AlphaChatScrollFade.cs and patch_mateengine_dll.ps1 wire scroll-aware fade masks."""
+        import os
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        cs_path = os.path.join(base_dir, "unity_bridge_mod", "AlphaChatScrollFade.cs")
+        ps1_path = os.path.join(base_dir, "unity_bridge_mod", "patch_mateengine_dll.ps1")
+        with open(cs_path, "r", encoding="utf-8") as f:
+            cs_src = f.read()
+        with open(ps1_path, "r", encoding="utf-8") as f:
+            ps1_src = f.read()
+
+        self.assertIn("public static void Attach(ChatBot bot)", cs_src)
+        self.assertIn("_FadeBottomStart", cs_src)
+        self.assertIn("_FadeBottomEnd", cs_src)
+        self.assertIn("_FadeTopStart", cs_src)
+        self.assertIn("_FadeTopEnd", cs_src)
+        self.assertIn("verticalNormalizedPosition", cs_src)
+        self.assertIn("onValueChanged", cs_src)
+        self.assertIn("AlphaChatScrollFade.cs", ps1_src)
+        self.assertIn("LLMUnitySamples.ChatBot", ps1_src)
+        self.assertIn("AlphaChatScrollFade::Attach", ps1_src)
 
 
 # ---------------------------------------------------------------------------

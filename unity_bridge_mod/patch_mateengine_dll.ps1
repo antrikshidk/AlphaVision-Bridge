@@ -251,251 +251,308 @@ $allowInput.Body.OptimizeBranches()
 $allowInput.Body.OptimizeMacros()
 Write-Host "  ChatBot.AllowInput null-check hardened successfully."
 
-Write-Host "Step 5: Compiling and injecting AlphaSpontaneousToggle into SettingsHandlerToggles..."
-$csPath = Join-Path $PSScriptRoot "AlphaSpontaneousToggle.cs"
-if (-not (Test-Path $csPath)) { throw "Missing $csPath" }
-
+Write-Host "Step 5: Compiling and injecting helper MonoBehaviours (AlphaSpontaneousToggle + AlphaChatScrollFade)..."
 $cscPath = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if (-not (Test-Path $cscPath)) { throw "Missing .NET 4 csc.exe at $cscPath" }
 
-$tmpHelperDll = Join-Path $PSScriptRoot "AlphaSpontaneousToggle.tmp.dll"
-$helperMod = $null
-try {
-    $refNames = @(
-        "UnityEngine.CoreModule.dll",
-        "UnityEngine.UI.dll",
-        "UnityEngine.UIModule.dll",
-        "Unity.TextMeshPro.dll",
-        "UnityEngine.UnityWebRequestModule.dll"
+function Inject-HelperMonoBehaviour {
+    param(
+        [string]$CsFileName,
+        [string]$TypeName
     )
-    $cscArgs = @("/nologo", "/nowarn:1684", "/target:library", "/optimize+", "/out:$tmpHelperDll")
-    foreach ($rn in $refNames) {
-        $cand = Join-Path $managedDir $rn
-        if (-not (Test-Path $cand)) { throw "Required assembly reference not found: $rn" }
-        $cscArgs += "/r:$cand"
-    }
-    $cscArgs += $csPath
 
-    $cscOut = & $cscPath @cscArgs 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        throw ("csc.exe compilation failed:`n" + ($cscOut -join "`n"))
-    }
+    $csPath = Join-Path $PSScriptRoot $CsFileName
+    if (-not (Test-Path $csPath)) { throw "Missing $csPath" }
 
-    $helperMod = [dnlib.DotNet.ModuleDefMD]::Load($tmpHelperDll)
-    $srcToggleType = $helperMod.Find("AlphaSpontaneousToggle", $false)
-    if ($null -eq $srcToggleType) { throw "AlphaSpontaneousToggle type not found in compiled helper DLL." }
+    $tmpHelperDll = Join-Path $PSScriptRoot ($TypeName + ".tmp.dll")
+    $helperMod = $null
+    try {
+        $refNames = @(
+            "UnityEngine.CoreModule.dll",
+            "UnityEngine.UI.dll",
+            "UnityEngine.UIModule.dll",
+            "Unity.TextMeshPro.dll",
+            "UnityEngine.UnityWebRequestModule.dll"
+        )
+        $cscArgs = @("/nologo", "/nowarn:1684", "/target:library", "/optimize+", "/out:$tmpHelperDll", "/r:$srcDll")
+        foreach ($rn in $refNames) {
+            $cand = Join-Path $managedDir $rn
+            if (-not (Test-Path $cand)) { throw "Required assembly reference not found: $rn" }
+            $cscArgs += "/r:$cand"
+        }
+        $cscArgs += $csPath
 
-    # Remove prior copy if ever run against an already-patched base
-    $existingToggleType = $mod.Types | Where-Object { $_.FullName -eq "AlphaSpontaneousToggle" } | Select-Object -First 1
-    if ($null -ne $existingToggleType) {
-        [void]$mod.Types.Remove($existingToggleType)
-    }
+        $cscOut = & $cscPath @cscArgs 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw ("csc.exe compilation failed for ${CsFileName}:`n" + ($cscOut -join "`n"))
+        }
 
-    $newToggleType = New-Object dnlib.DotNet.TypeDefUser("", "AlphaSpontaneousToggle", ($mod.Import($srcToggleType.BaseType)))
-    $newToggleType.Attributes = $srcToggleType.Attributes
-    $mod.Types.Add($newToggleType)
+        $helperMod = [dnlib.DotNet.ModuleDefMD]::Load($tmpHelperDll)
+        $srcType = $helperMod.Find($TypeName, $false)
+        if ($null -eq $srcType) { throw "$TypeName type not found in compiled helper DLL." }
 
-    function Clone-TypeSig {
-        param([dnlib.DotNet.TypeSig]$sig)
-        if ($null -eq $sig) { return $null }
-        if ($sig -is [dnlib.DotNet.TypeDefOrRefSig]) {
-            if ($sig.TypeDefOrRef -eq $srcToggleType) {
-                return (New-Object dnlib.DotNet.ClassSig($newToggleType))
+        # Remove prior copy if ever run against an already-patched base
+        $existingType = $mod.Types | Where-Object { $_.FullName -eq $TypeName } | Select-Object -First 1
+        if ($null -ne $existingType) {
+            [void]$mod.Types.Remove($existingType)
+        }
+
+        $newType = New-Object dnlib.DotNet.TypeDefUser("", $TypeName, ($mod.Import($srcType.BaseType)))
+        $newType.Attributes = $srcType.Attributes
+        $mod.Types.Add($newType)
+
+        function Resolve-TargetType {
+            param([dnlib.DotNet.ITypeDefOrRef]$tref)
+            if ($null -eq $tref) { return $null }
+            if ($tref -eq $srcType) { return $newType }
+            if ($null -ne $tref.Scope -and $tref.Scope.Name -eq "Assembly-CSharp") {
+                $localT = $mod.Find($tref.FullName, $true)
+                if ($null -ne $localT) { return $localT }
+            }
+            return $null
+        }
+
+        function Clone-TypeSig {
+            param([dnlib.DotNet.TypeSig]$sig)
+            if ($null -eq $sig) { return $null }
+            if ($sig -is [dnlib.DotNet.TypeDefOrRefSig]) {
+                $localT = Resolve-TargetType $sig.TypeDefOrRef
+                if ($null -ne $localT) {
+                    if ($localT.IsValueType) { return (New-Object dnlib.DotNet.ValueTypeSig($localT)) }
+                    return (New-Object dnlib.DotNet.ClassSig($localT))
+                }
+                return (New-Object dnlib.DotNet.Importer($mod)).Import($sig)
+            }
+            if ($sig -is [dnlib.DotNet.SZArraySig]) {
+                return (New-Object dnlib.DotNet.SZArraySig((Clone-TypeSig $sig.Next)))
+            }
+            if ($sig -is [dnlib.DotNet.ByRefSig]) {
+                return (New-Object dnlib.DotNet.ByRefSig((Clone-TypeSig $sig.Next)))
+            }
+            if ($sig -is [dnlib.DotNet.PtrSig]) {
+                return (New-Object dnlib.DotNet.PtrSig((Clone-TypeSig $sig.Next)))
+            }
+            if ($sig -is [dnlib.DotNet.PinnedSig]) {
+                return (New-Object dnlib.DotNet.PinnedSig((Clone-TypeSig $sig.Next)))
+            }
+            if ($sig -is [dnlib.DotNet.GenericInstSig]) {
+                $genClass = Clone-TypeSig $sig.GenericType
+                $genArgs = New-Object 'System.Collections.Generic.List[dnlib.DotNet.TypeSig]'
+                foreach ($ga in $sig.GenericArguments) {
+                    $genArgs.Add((Clone-TypeSig $ga))
+                }
+                return (New-Object dnlib.DotNet.GenericInstSig([dnlib.DotNet.ClassOrValueTypeSig]$genClass, $genArgs))
             }
             return (New-Object dnlib.DotNet.Importer($mod)).Import($sig)
         }
-        if ($sig -is [dnlib.DotNet.SZArraySig]) {
-            return (New-Object dnlib.DotNet.SZArraySig((Clone-TypeSig $sig.Next)))
-        }
-        if ($sig -is [dnlib.DotNet.ByRefSig]) {
-            return (New-Object dnlib.DotNet.ByRefSig((Clone-TypeSig $sig.Next)))
-        }
-        if ($sig -is [dnlib.DotNet.PtrSig]) {
-            return (New-Object dnlib.DotNet.PtrSig((Clone-TypeSig $sig.Next)))
-        }
-        if ($sig -is [dnlib.DotNet.PinnedSig]) {
-            return (New-Object dnlib.DotNet.PinnedSig((Clone-TypeSig $sig.Next)))
-        }
-        if ($sig -is [dnlib.DotNet.GenericInstSig]) {
-            $genClass = Clone-TypeSig $sig.GenericType
-            $genArgs = New-Object 'System.Collections.Generic.List[dnlib.DotNet.TypeSig]'
-            foreach ($ga in $sig.GenericArguments) {
-                $genArgs.Add((Clone-TypeSig $ga))
+
+        function Import-Operand {
+            param($op)
+            if ($null -eq $op) { return $null }
+            if ($op -is [dnlib.DotNet.IField] -and $fieldMap.ContainsKey($op)) {
+                return $fieldMap[$op]
             }
-            return (New-Object dnlib.DotNet.GenericInstSig([dnlib.DotNet.ClassOrValueTypeSig]$genClass, $genArgs))
-        }
-        return (New-Object dnlib.DotNet.Importer($mod)).Import($sig)
-    }
-
-    function Import-Operand {
-        param($op)
-        if ($null -eq $op) { return $null }
-        if ($op -is [dnlib.DotNet.IField] -and $fieldMap.ContainsKey($op)) {
-            return $fieldMap[$op]
-        }
-        if ($op -is [dnlib.DotNet.IMethod] -and $methodMap.ContainsKey($op)) {
-            return $methodMap[$op]
-        }
-        if ($op -is [dnlib.DotNet.ITypeDefOrRef] -and $op -eq $srcToggleType) {
-            return $newToggleType
-        }
-        $imp = New-Object dnlib.DotNet.Importer($mod)
-        if ($op -is [dnlib.DotNet.MethodSpec]) {
-            $baseM = Import-Operand $op.Method
-            $genArgs = New-Object 'System.Collections.Generic.List[dnlib.DotNet.TypeSig]'
-            foreach ($ga in $op.GenericInstMethodSig.GenericArguments) {
-                $genArgs.Add((Clone-TypeSig $ga))
+            if ($op -is [dnlib.DotNet.IMethod] -and $methodMap.ContainsKey($op)) {
+                return $methodMap[$op]
             }
-            $gimSig = New-Object dnlib.DotNet.GenericInstMethodSig($genArgs)
-            return (New-Object dnlib.DotNet.MethodSpecUser([dnlib.DotNet.IMethodDefOrRef]$baseM, $gimSig))
-        }
-        if ($op -is [dnlib.DotNet.ITypeDefOrRef]) { return $imp.Import($op) }
-        if ($op -is [dnlib.DotNet.IField]) { return $imp.Import($op) }
-        if ($op -is [dnlib.DotNet.IMethod]) { return $imp.Import($op) }
-        return $op
-    }
-
-    # Clone fields
-    $fieldMap = @{}
-    foreach ($f in $srcToggleType.Fields) {
-        $fSig = New-Object dnlib.DotNet.FieldSig((Clone-TypeSig $f.FieldSig.Type))
-        $nf = New-Object dnlib.DotNet.FieldDefUser($f.Name, $fSig, $f.Attributes)
-        if ($f.HasConstant -and $null -ne $f.Constant) {
-            $nf.Constant = New-Object dnlib.DotNet.ConstantUser($f.Constant.Value, $f.Constant.Type)
-        }
-        $newToggleType.Fields.Add($nf)
-        $fieldMap[$f] = $nf
-    }
-
-    # Pre-create method definitions so intra-class calls resolve across methods
-    $methodMap = @{}
-    $methodPairs = @()
-    foreach ($m in $srcToggleType.Methods) {
-        $retSig = Clone-TypeSig $m.MethodSig.RetType
-        $paramSigs = New-Object 'System.Collections.Generic.List[dnlib.DotNet.TypeSig]'
-        foreach ($ps in $m.MethodSig.Params) {
-            $paramSigs.Add((Clone-TypeSig $ps))
-        }
-        $mSig = New-Object dnlib.DotNet.MethodSig($m.MethodSig.CallingConvention, $m.MethodSig.GenParamCount, $retSig, $paramSigs)
-        $nm = New-Object dnlib.DotNet.MethodDefUser($m.Name, $mSig, $m.ImplAttributes, $m.Attributes)
-        foreach ($pd in $m.ParamDefs) {
-            $nm.ParamDefs.Add((New-Object dnlib.DotNet.ParamDefUser($pd.Name, $pd.Sequence, $pd.Attributes)))
-        }
-        $newToggleType.Methods.Add($nm)
-        $methodMap[$m] = $nm
-        $methodPairs += ,@($m, $nm)
-    }
-
-    # Clone IL bodies
-    foreach ($pair in $methodPairs) {
-        $srcM = $pair[0]
-        $dstM = $pair[1]
-        if (-not $srcM.HasBody) { continue }
-
-        $sb = $srcM.Body
-        $db = New-Object dnlib.DotNet.Emit.CilBody
-        $db.InitLocals = $sb.InitLocals
-
-        $localMap = @{}
-        foreach ($loc in $sb.Variables) {
-            $nLoc = New-Object dnlib.DotNet.Emit.Local((Clone-TypeSig $loc.Type), $loc.Name)
-            [void]$db.Variables.Add($nLoc)
-            $localMap[$loc] = $nLoc
-        }
-
-        $paramMap = @{}
-        for ($pi = 0; $pi -lt $srcM.Parameters.Count; $pi++) {
-            $paramMap[$srcM.Parameters[$pi]] = $dstM.Parameters[$pi]
-        }
-
-        $instrMap = @{}
-        $rawList = @()
-        foreach ($ins in $sb.Instructions) {
-            $op = $ins.Operand
-            if ($op -is [dnlib.DotNet.Emit.Local]) {
-                $newOp = $localMap[$op]
-            } elseif ($op -is [dnlib.DotNet.Parameter]) {
-                $newOp = $paramMap[$op]
-            } elseif ($op -is [dnlib.DotNet.Emit.Instruction] -or $op -is [dnlib.DotNet.Emit.Instruction[]]) {
-                $newOp = $null
-            } else {
-                $newOp = Import-Operand $op
+            if ($op -is [dnlib.DotNet.ITypeDefOrRef]) {
+                $localT = Resolve-TargetType $op
+                if ($null -ne $localT) { return $localT }
             }
-            $newIns = New-Object dnlib.DotNet.Emit.Instruction($ins.OpCode, $newOp)
-            $instrMap[$ins] = $newIns
-            $db.Instructions.Add($newIns)
-            $rawList += ,@($ins, $newIns)
-        }
-
-        # Fix branch targets
-        foreach ($ip in $rawList) {
-            $oldOp = $ip[0].Operand
-            if ($oldOp -is [dnlib.DotNet.Emit.Instruction]) {
-                $ip[1].Operand = $instrMap[$oldOp]
-            } elseif ($oldOp -is [dnlib.DotNet.Emit.Instruction[]]) {
-                $targets = @()
-                foreach ($t in $oldOp) { $targets += $instrMap[$t] }
-                $ip[1].Operand = [dnlib.DotNet.Emit.Instruction[]]$targets
+            if ($op -is [dnlib.DotNet.MemberRef] -and $null -ne $op.DeclaringType) {
+                $localDT = Resolve-TargetType $op.DeclaringType
+                if ($null -ne $localDT) {
+                    if ($op.IsFieldRef) {
+                        $rf = $localDT.Fields | Where-Object { $_.Name -eq $op.Name } | Select-Object -First 1
+                        if ($null -ne $rf) { return $rf }
+                    } elseif ($op.IsMethodRef) {
+                        $rm = $localDT.Methods | Where-Object { $_.Name -eq $op.Name } | Select-Object -First 1
+                        if ($null -ne $rm) { return $rm }
+                    }
+                }
             }
+            $imp = New-Object dnlib.DotNet.Importer($mod)
+            if ($op -is [dnlib.DotNet.MethodSpec]) {
+                $baseM = Import-Operand $op.Method
+                $genArgs = New-Object 'System.Collections.Generic.List[dnlib.DotNet.TypeSig]'
+                foreach ($ga in $op.GenericInstMethodSig.GenericArguments) {
+                    $genArgs.Add((Clone-TypeSig $ga))
+                }
+                $gimSig = New-Object dnlib.DotNet.GenericInstMethodSig($genArgs)
+                return (New-Object dnlib.DotNet.MethodSpecUser([dnlib.DotNet.IMethodDefOrRef]$baseM, $gimSig))
+            }
+            if ($op -is [dnlib.DotNet.ITypeDefOrRef]) { return $imp.Import($op) }
+            if ($op -is [dnlib.DotNet.IField]) { return $imp.Import($op) }
+            if ($op -is [dnlib.DotNet.IMethod]) { return $imp.Import($op) }
+            return $op
         }
 
-        # Clone exception handlers (try / catch / finally)
-        foreach ($eh in $sb.ExceptionHandlers) {
-            $neh = New-Object dnlib.DotNet.Emit.ExceptionHandler($eh.HandlerType)
-            if ($null -ne $eh.TryStart) { $neh.TryStart = $instrMap[$eh.TryStart] }
-            if ($null -ne $eh.TryEnd) { $neh.TryEnd = $instrMap[$eh.TryEnd] }
-            if ($null -ne $eh.HandlerStart) { $neh.HandlerStart = $instrMap[$eh.HandlerStart] }
-            if ($null -ne $eh.HandlerEnd) { $neh.HandlerEnd = $instrMap[$eh.HandlerEnd] }
-            if ($null -ne $eh.FilterStart) { $neh.FilterStart = $instrMap[$eh.FilterStart] }
-            if ($null -ne $eh.CatchType) { $neh.CatchType = [dnlib.DotNet.ITypeDefOrRef](Import-Operand $eh.CatchType) }
-            $db.ExceptionHandlers.Add($neh)
+        # Clone fields
+        $fieldMap = @{}
+        foreach ($f in $srcType.Fields) {
+            $fSig = New-Object dnlib.DotNet.FieldSig((Clone-TypeSig $f.FieldSig.Type))
+            $nf = New-Object dnlib.DotNet.FieldDefUser($f.Name, $fSig, $f.Attributes)
+            if ($f.HasConstant -and $null -ne $f.Constant) {
+                $nf.Constant = New-Object dnlib.DotNet.ConstantUser($f.Constant.Value, $f.Constant.Type)
+            }
+            $newType.Fields.Add($nf)
+            $fieldMap[$f] = $nf
         }
 
-        $db.SimplifyBranches()
-        $db.OptimizeBranches()
-        $db.OptimizeMacros()
-        $dstM.Body = $db
+        # Pre-create method definitions so intra-class calls resolve across methods
+        $methodMap = @{}
+        $methodPairs = @()
+        foreach ($m in $srcType.Methods) {
+            $retSig = Clone-TypeSig $m.MethodSig.RetType
+            $paramSigs = New-Object 'System.Collections.Generic.List[dnlib.DotNet.TypeSig]'
+            foreach ($ps in $m.MethodSig.Params) {
+                $paramSigs.Add((Clone-TypeSig $ps))
+            }
+            $mSig = New-Object dnlib.DotNet.MethodSig($m.MethodSig.CallingConvention, $m.MethodSig.GenParamCount, $retSig, $paramSigs)
+            $nm = New-Object dnlib.DotNet.MethodDefUser($m.Name, $mSig, $m.ImplAttributes, $m.Attributes)
+            foreach ($pd in $m.ParamDefs) {
+                $nm.ParamDefs.Add((New-Object dnlib.DotNet.ParamDefUser($pd.Name, $pd.Sequence, $pd.Attributes)))
+            }
+            $newType.Methods.Add($nm)
+            $methodMap[$m] = $nm
+            $methodPairs += ,@($m, $nm)
+        }
+
+        # Clone IL bodies
+        foreach ($pair in $methodPairs) {
+            $srcM = $pair[0]
+            $dstM = $pair[1]
+            if (-not $srcM.HasBody) { continue }
+
+            $sb = $srcM.Body
+            $db = New-Object dnlib.DotNet.Emit.CilBody
+            $db.InitLocals = $sb.InitLocals
+
+            $localMap = @{}
+            foreach ($loc in $sb.Variables) {
+                $nLoc = New-Object dnlib.DotNet.Emit.Local((Clone-TypeSig $loc.Type), $loc.Name)
+                [void]$db.Variables.Add($nLoc)
+                $localMap[$loc] = $nLoc
+            }
+
+            $paramMap = @{}
+            for ($pi = 0; $pi -lt $srcM.Parameters.Count; $pi++) {
+                $paramMap[$srcM.Parameters[$pi]] = $dstM.Parameters[$pi]
+            }
+
+            $instrMap = @{}
+            $rawList = @()
+            foreach ($ins in $sb.Instructions) {
+                $op = $ins.Operand
+                if ($op -is [dnlib.DotNet.Emit.Local]) {
+                    $newOp = $localMap[$op]
+                } elseif ($op -is [dnlib.DotNet.Parameter]) {
+                    $newOp = $paramMap[$op]
+                } elseif ($op -is [dnlib.DotNet.Emit.Instruction] -or $op -is [dnlib.DotNet.Emit.Instruction[]]) {
+                    $newOp = $null
+                } else {
+                    $newOp = Import-Operand $op
+                }
+                $newIns = New-Object dnlib.DotNet.Emit.Instruction($ins.OpCode, $newOp)
+                $instrMap[$ins] = $newIns
+                $db.Instructions.Add($newIns)
+                $rawList += ,@($ins, $newIns)
+            }
+
+            # Fix branch targets
+            foreach ($ip in $rawList) {
+                $oldOp = $ip[0].Operand
+                if ($oldOp -is [dnlib.DotNet.Emit.Instruction]) {
+                    $ip[1].Operand = $instrMap[$oldOp]
+                } elseif ($oldOp -is [dnlib.DotNet.Emit.Instruction[]]) {
+                    $targets = @()
+                    foreach ($t in $oldOp) { $targets += $instrMap[$t] }
+                    $ip[1].Operand = [dnlib.DotNet.Emit.Instruction[]]$targets
+                }
+            }
+
+            # Clone exception handlers (try / catch / finally)
+            foreach ($eh in $sb.ExceptionHandlers) {
+                $neh = New-Object dnlib.DotNet.Emit.ExceptionHandler($eh.HandlerType)
+                if ($null -ne $eh.TryStart) { $neh.TryStart = $instrMap[$eh.TryStart] }
+                if ($null -ne $eh.TryEnd) { $neh.TryEnd = $instrMap[$eh.TryEnd] }
+                if ($null -ne $eh.HandlerStart) { $neh.HandlerStart = $instrMap[$eh.HandlerStart] }
+                if ($null -ne $eh.HandlerEnd) { $neh.HandlerEnd = $instrMap[$eh.HandlerEnd] }
+                if ($null -ne $eh.FilterStart) { $neh.FilterStart = $instrMap[$eh.FilterStart] }
+                if ($null -ne $eh.CatchType) { $neh.CatchType = [dnlib.DotNet.ITypeDefOrRef](Import-Operand $eh.CatchType) }
+                $db.ExceptionHandlers.Add($neh)
+            }
+
+            $db.SimplifyBranches()
+            $db.OptimizeBranches()
+            $db.OptimizeMacros()
+            $dstM.Body = $db
+        }
+
+        return $newType
     }
-
-    # Hook SettingsHandlerToggles.Start()
-    $settingsToggles = $mod.Find("SettingsHandlerToggles", $true)
-    if ($null -eq $settingsToggles) { throw "SettingsHandlerToggles type not found in Assembly-CSharp.dll" }
-    $discordField = $settingsToggles.Fields | Where-Object { $_.Name -eq "enableDiscordRPCToggle" } | Select-Object -First 1
-    if ($null -eq $discordField) { throw "SettingsHandlerToggles.enableDiscordRPCToggle field not found." }
-    $settingsStart = $settingsToggles.FindMethod("Start")
-    if ($null -eq $settingsStart -or -not $settingsStart.HasBody) { throw "SettingsHandlerToggles.Start() not found." }
-    $attachMethod = $newToggleType.FindMethod("AttachBelow")
-    if ($null -eq $attachMethod) { throw "AlphaSpontaneousToggle.AttachBelow not found after clone." }
-
-    $sBody = $settingsStart.Body
-    $sBody.SimplifyMacros($settingsStart.Parameters)
-    $sBody.SimplifyBranches()
-    $instrs = $sBody.Instructions
-    $retIdx = -1
-    for ($i = $instrs.Count - 1; $i -ge 0; $i--) {
-        if ($instrs[$i].OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Ret) {
-            $retIdx = $i
-            break
-        }
+    finally {
+        if ($null -ne $helperMod) { $helperMod.Dispose() }
+        if (Test-Path $tmpHelperDll) { Remove-Item $tmpHelperDll -Force -ErrorAction SilentlyContinue }
     }
-    if ($retIdx -lt 0) { throw "Could not find final ret in SettingsHandlerToggles.Start()" }
-
-    # Mutate final ret in-place so existing branches jumping to ret run AttachBelow first
-    $retIns = $instrs[$retIdx]
-    $retIns.OpCode = [dnlib.DotNet.Emit.OpCodes]::Ldarg_0
-    $retIns.Operand = $null
-    $instrs.Insert($retIdx + 1, [dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Ldfld, $discordField))
-    $instrs.Insert($retIdx + 2, [dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$attachMethod))
-    $instrs.Insert($retIdx + 3, [dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Ret))
-
-    $sBody.OptimizeBranches()
-    $sBody.OptimizeMacros()
-    Write-Host "  AlphaSpontaneousToggle injected and hooked into SettingsHandlerToggles.Start()."
 }
-finally {
-    if ($null -ne $helperMod) { $helperMod.Dispose() }
-    if (Test-Path $tmpHelperDll) { Remove-Item $tmpHelperDll -Force -ErrorAction SilentlyContinue }
+
+# 5A. AlphaSpontaneousToggle -> SettingsHandlerToggles.Start()
+$newToggleType = Inject-HelperMonoBehaviour -CsFileName "AlphaSpontaneousToggle.cs" -TypeName "AlphaSpontaneousToggle"
+$settingsToggles = $mod.Find("SettingsHandlerToggles", $true)
+if ($null -eq $settingsToggles) { throw "SettingsHandlerToggles type not found in Assembly-CSharp.dll" }
+$discordField = $settingsToggles.Fields | Where-Object { $_.Name -eq "enableDiscordRPCToggle" } | Select-Object -First 1
+if ($null -eq $discordField) { throw "SettingsHandlerToggles.enableDiscordRPCToggle field not found." }
+$settingsStart = $settingsToggles.FindMethod("Start")
+if ($null -eq $settingsStart -or -not $settingsStart.HasBody) { throw "SettingsHandlerToggles.Start() not found." }
+$attachToggleMethod = $newToggleType.FindMethod("AttachBelow")
+if ($null -eq $attachToggleMethod) { throw "AlphaSpontaneousToggle.AttachBelow not found after clone." }
+
+$sBody = $settingsStart.Body
+$sBody.SimplifyMacros($settingsStart.Parameters)
+$sBody.SimplifyBranches()
+$instrs = $sBody.Instructions
+$retIdx = -1
+for ($i = $instrs.Count - 1; $i -ge 0; $i--) {
+    if ($instrs[$i].OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Ret) { $retIdx = $i; break }
 }
+if ($retIdx -lt 0) { throw "Could not find final ret in SettingsHandlerToggles.Start()" }
+$retIns = $instrs[$retIdx]
+$retIns.OpCode = [dnlib.DotNet.Emit.OpCodes]::Ldarg_0
+$retIns.Operand = $null
+$instrs.Insert($retIdx + 1, [dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Ldfld, $discordField))
+$instrs.Insert($retIdx + 2, [dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$attachToggleMethod))
+$instrs.Insert($retIdx + 3, [dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Ret))
+$sBody.OptimizeBranches()
+$sBody.OptimizeMacros()
+Write-Host "  AlphaSpontaneousToggle injected and hooked into SettingsHandlerToggles.Start()."
+
+# 5B. AlphaChatScrollFade -> LLMUnitySamples.ChatBot.Start()
+$newFadeType = Inject-HelperMonoBehaviour -CsFileName "AlphaChatScrollFade.cs" -TypeName "AlphaChatScrollFade"
+$chatBotType = $mod.Find("LLMUnitySamples.ChatBot", $true)
+if ($null -eq $chatBotType) { throw "LLMUnitySamples.ChatBot type not found in Assembly-CSharp.dll" }
+$chatStart = $chatBotType.FindMethod("Start")
+if ($null -eq $chatStart -or -not $chatStart.HasBody) { throw "LLMUnitySamples.ChatBot.Start() not found." }
+$attachFadeMethod = $newFadeType.FindMethod("Attach")
+if ($null -eq $attachFadeMethod) { throw "AlphaChatScrollFade.Attach not found after clone." }
+
+$cBody = $chatStart.Body
+$cBody.SimplifyMacros($chatStart.Parameters)
+$cBody.SimplifyBranches()
+$cInstrs = $cBody.Instructions
+$cRetIdx = -1
+for ($i = $cInstrs.Count - 1; $i -ge 0; $i--) {
+    if ($cInstrs[$i].OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Ret) { $cRetIdx = $i; break }
+}
+if ($cRetIdx -lt 0) { throw "Could not find final ret in ChatBot.Start()" }
+$cRetIns = $cInstrs[$cRetIdx]
+$cRetIns.OpCode = [dnlib.DotNet.Emit.OpCodes]::Ldarg_0
+$cRetIns.Operand = $null
+$cInstrs.Insert($cRetIdx + 1, [dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$attachFadeMethod))
+$cInstrs.Insert($cRetIdx + 2, [dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Ret))
+$cBody.OptimizeBranches()
+$cBody.OptimizeMacros()
+Write-Host "  AlphaChatScrollFade injected and hooked into LLMUnitySamples.ChatBot.Start()."
 
 Write-Host "Step 6: Writing modified Assembly-CSharp.dll..."
 $mod.Write($targetDll)
@@ -507,16 +564,21 @@ $verifyMod = [dnlib.DotNet.ModuleDefMD]::Load($targetDll)
 try {
     $vt = $verifyMod.Find("AlphaSpontaneousToggle", $true)
     if ($null -eq $vt) { throw "Verification failed: AlphaSpontaneousToggle missing from written DLL." }
+    $vf = $verifyMod.Find("AlphaChatScrollFade", $true)
+    if ($null -eq $vf) { throw "Verification failed: AlphaChatScrollFade missing from written DLL." }
+
     $vs = $verifyMod.Find("SettingsHandlerToggles", $true).FindMethod("Start")
-    $hasCall = $false
-    foreach ($ins in $vs.Body.Instructions) {
-        if ($ins.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Call -and $ins.Operand.ToString() -match "AlphaSpontaneousToggle::AttachBelow") {
-            $hasCall = $true
-            break
-        }
-    }
-    if (-not $hasCall) { throw "Verification failed: AttachBelow call missing from SettingsHandlerToggles.Start()." }
-    Write-Host ("  Verified: AlphaSpontaneousToggle ({0} methods, {1} fields) & SettingsHandlerToggles.Start hook OK." -f $vt.Methods.Count, $vt.Fields.Count)
+    $hasToggleCall = $vs.Body.Instructions | Where-Object { $_.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Call -and $_.Operand.ToString() -match "AlphaSpontaneousToggle::AttachBelow" } | Select-Object -First 1
+    if (-not $hasToggleCall) { throw "Verification failed: AttachBelow call missing from SettingsHandlerToggles.Start()." }
+
+    $vc = $verifyMod.Find("LLMUnitySamples.ChatBot", $true).FindMethod("Start")
+    $hasFadeCall = $vc.Body.Instructions | Where-Object { $_.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Call -and $_.Operand.ToString() -match "AlphaChatScrollFade::Attach" } | Select-Object -First 1
+    if (-not $hasFadeCall) { throw "Verification failed: Attach call missing from LLMUnitySamples.ChatBot.Start()." }
+
+    $badRefs = $verifyMod.GetAssemblyRefs() | Where-Object { $_.Name -match "tmp|Assembly-CSharp" }
+    if ($badRefs) { throw ("Verification failed: stray assembly ref(s): " + ($badRefs.Name -join ", ")) }
+
+    Write-Host ("  Verified: AlphaSpontaneousToggle ({0} methods) & AlphaChatScrollFade ({1} methods) OK." -f $vt.Methods.Count, $vf.Methods.Count)
 }
 finally {
     $verifyMod.Dispose()
