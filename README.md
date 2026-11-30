@@ -10,7 +10,7 @@
 [![Gemini API](https://img.shields.io/badge/Google%20Gemini-Multimodal-bc8cff?style=flat-square&logo=google&logoColor=white&labelColor=0d1117)](https://ai.google.dev/)
 [![SillyTavern](https://img.shields.io/badge/SillyTavern-Extension-ff2a6d?style=flat-square&labelColor=0d1117)](extensions/Extension-MateEngine/)
 [![MateEngine](https://img.shields.io/badge/MateEngine-VRM%20Avatar-3fffa8?style=flat-square&labelColor=0d1117)](unity_bridge_mod/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-facc15?style=flat-square&labelColor=0d1117)](LICENSE)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-facc15?style=flat-square&labelColor=0d1117)](LICENSE)
 
 **Multimodal desktop screen & webcam vision bridge connecting SillyTavern and MateEngine VRM avatars via Google Gemini APIs.**
 
@@ -182,6 +182,6 @@ See [CHANGELOG.md](CHANGELOG.md) for release history and [CONTRIBUTING.md](CONTR
 
 <div align="center">
 
-<sub>Built by <a href="https://github.com/antrikshidk">antrikshidk</a> · Licensed under <a href="LICENSE">MIT</a></sub>
+<sub>Built by <a href="https://github.com/antrikshidk">antrikshidk</a> · Licensed under <a href="LICENSE">AGPL-3.0</a></sub>
 
 </div>
