@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  syntax-check:
+    name: Python Bytecode Compile
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Compile all Python sources
+        run: |
+          python - <<'PY'
+          import pathlib, py_compile
+
+          py_files = sorted(
+              p for p in pathlib.Path(".").rglob("*.py")
+              if not any(part in {".git", ".venv", "venv", "alpha_env", "Scripts", "Lib", "scratch"} for part in p.parts)
+          )
+          for path in py_files:
+              print(f"py_compile: {path}")
+              py_compile.compile(str(path), doraise=True)
+          print(f"Compiled {len(py_files)} Python files cleanly.")
+          PY

@@ -1,45 +1,82 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/banner.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/banner.svg">
-  <img alt="AlphaVision Bridge" src="docs/banner.svg" width="100%">
-</picture>
+<img alt="AlphaVision Bridge" src="assets/social_preview.png" width="100%">
 
 <br>
 
-[![CI Tests](https://github.com/antrikshidk/AlphaVision-Bridge-Bridge-between-Sillytarven-and-Mate-Engine-/actions/workflows/tests.yml/badge.svg)](https://github.com/antrikshidk/AlphaVision-Bridge-Bridge-between-Sillytarven-and-Mate-Engine-/actions/workflows/tests.yml)
-[![Python](https://img.shields.io/badge/Python-3.10%2B-3776ab?logo=python&logoColor=white)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/Tests-81%20Passing-brightgreen?logo=pytest)](test_awareness.py)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Gemini](https://img.shields.io/badge/Powered%20by-Gemini%20Flash-4285F4?logo=google&logoColor=white)](https://ai.google.dev/)
-[![SillyTavern](https://img.shields.io/badge/SillyTavern-Extension-8B5CF6)](extensions/Extension-MateEngine/)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D4?logo=windows&logoColor=white)](https://www.microsoft.com/windows)
+[![CI](https://github.com/antrikshidk/AlphaVision-Bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/antrikshidk/AlphaVision-Bridge/actions/workflows/ci.yml)
+[![Tests](https://github.com/antrikshidk/AlphaVision-Bridge/actions/workflows/tests.yml/badge.svg)](https://github.com/antrikshidk/AlphaVision-Bridge/actions/workflows/tests.yml)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-00f0ff?style=flat-square&logo=python&logoColor=white&labelColor=0d1117)](https://www.python.org/)
+[![Gemini API](https://img.shields.io/badge/Google%20Gemini-Multimodal-bc8cff?style=flat-square&logo=google&logoColor=white&labelColor=0d1117)](https://ai.google.dev/)
+[![SillyTavern](https://img.shields.io/badge/SillyTavern-Extension-ff2a6d?style=flat-square&labelColor=0d1117)](extensions/Extension-MateEngine/)
+[![MateEngine](https://img.shields.io/badge/MateEngine-VRM%20Avatar-3fffa8?style=flat-square&labelColor=0d1117)](unity_bridge_mod/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-facc15?style=flat-square&labelColor=0d1117)](LICENSE)
 
-**A multimodal, dual-channel cognitive bridge connecting SillyTavern + MateEngine powered by Google Gemini**
+**Multimodal desktop screen & webcam vision bridge connecting SillyTavern and MateEngine VRM avatars via Google Gemini APIs.**
 
-[Getting Started](#-installation) · [How It Works](#-how-it-works) · [Configuration](#-configuration-reference) · [Contributing](CONTRIBUTING.md)
+[Quick Start](#-installation) · [Architecture](#-architecture) · [Configuration](#-configuration) · [Privacy & Hardware](#-hardware--privacy)
 
 </div>
 
 ---
 
-## ✨ What Is This?
+## Overview
 
-AlphaVision transforms a 3D desktop companion ([MateEngine](https://store.steampowered.com/app/3410490/Desktop_Mate/) / DesktopMate) into a **living, proactive ambient entity** that:
-
-| | Feature | Description |
-|---|---------|-------------|
-| 👁️ | **Sees** | Your workspace through webcam + screen capture with PiP composite frames (OpenCV / MediaPipe) |
-| 🧠 | **Thinks** | Independently via a hysteresis-debounced cognitive state machine with 90-second ambient memory |
-| 💬 | **Pokes** | You spontaneously with punchy one-liner remarks in MateEngine's speech bubble |
-| 🔄 | **Chats** | Conversationally through SillyTavern with full context of what she just said |
-
-No manual triggers. No prompt engineering. Zero-latency dual-channel delivery.
+**AlphaVision Bridge** turns a desktop **MateEngine VRM** companion into a live-vision, screen-aware entity synchronized with **SillyTavern**. Rather than relying on stale window-title guesses, AlphaVision streams separate sharp screen (`1600×900`), webcam (`640×480`), and active-window/cursor ROI crops directly to Google Gemini via a persistent HTTP client—driving spontaneous desktop remarks on delta events and full multimodal conversation on demand.
 
 ---
 
-## 📸 Screenshots
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Input["Perception Layer (OpenCV + MediaPipe + MSS)"]
+        CAM["Webcam 640x480\n(CLAHE Low-Light)"]
+        SCR["Screen 1600x900\n+ Cursor ROI 768x512"]
+        WIN["Win32 Window / Idle\n+ Pixel Delta Gate"]
+    end
+
+    subgraph Core["AlphaVision-Bridge (Python :5001)"]
+        MEM["In-Memory JPEG Buffers\n(io.BytesIO, Zero Disk I/O)"]
+        BRAIN["BrainEngine\nHysteresis + 90s Cooldown"]
+        FAST["FastGeminiClient\nKeep-Alive TLS Pool"]
+    end
+
+    subgraph Cloud["Google Gemini API"]
+        GEM["Gemini Multimodal API\n(User-Supplied API Key)"]
+    end
+
+    subgraph Clients["Avatar & Chat Endpoints"]
+        ST["SillyTavern :8000\nChat History & Persona"]
+        ME["MateEngine VRM :8787\nSpeech Bubbles & HUD"]
+    end
+
+    CAM --> MEM
+    SCR --> MEM
+    WIN --> BRAIN
+    MEM --> BRAIN
+    BRAIN --> FAST
+    FAST --> GEM
+    GEM --> FAST
+    FAST <--> ST
+    FAST --> ME
+    ST <--> ME
+
+    style Input fill:#0d1117,stroke:#00f0ff,color:#e6edf3
+    style Core fill:#0d1117,stroke:#bc8cff,color:#e6edf3
+    style Cloud fill:#0d1117,stroke:#ff2a6d,color:#e6edf3
+    style Clients fill:#0d1117,stroke:#3fffa8,color:#e6edf3
+```
+
+### Core Capabilities
+- **Separate High-Detail Frames:** Sends sharp desktop captures (`1600×900`), clean webcam frames (`640×480` with automatic CLAHE low-light boost), and focused cursor/window ROI crops (`768×512`) as distinct multimodal parts—never crushed together in one downscaled thumbnail.
+- **Pixel-Delta Attention Engine (`engine/brain.py`):** Perceptual diff triggers react immediately to red terminal tracebacks, tab switches, or webcam movement while skipping API calls completely when the workspace is static.
+- **Always-On Multimodal Chat (`AnimeVision.py`):** OpenAI-compatible `/v1/chat/completions` bridge supporting both standard JSON and `stream: true` SSE responses with recent spontaneous remarks injected into short-term context.
+- **Unity Runtime Bridge (`unity_bridge_mod/`):** `dnlib` IL patcher adding dual-schema `/api/chat` support, live `SPONTANEOUS REMARKS` settings toggle sync inside MateEngine's `GENERAL` menu, and viewport-aware TextMeshPro scroll clipping.
+
+---
+
+## Screenshots
 
 <div align="center">
 
@@ -47,15 +84,11 @@ No manual triggers. No prompt engineering. Zero-latency dual-channel delivery.
 |:---:|:---:|
 | ![SillyTavern Chat](docs/screenshots/sillytavern-chat.png) | ![AlphaVision Terminal](docs/screenshots/alphavision-terminal.png) |
 
-<br>
-
 <details>
-<summary><strong>🖥️ Full Desktop View — MateEngine + Terminal Logs</strong></summary>
+<summary><strong>Full Desktop View — MateEngine + Terminal Logs</strong></summary>
 <br>
 
 ![MateEngine Desktop](docs/screenshots/mateengine-desktop.png)
-
-*Alpha watches your screen, detects what you're doing, and comments spontaneously through MateEngine's speech bubble and SillyTavern's chat simultaneously.*
 
 </details>
 
@@ -63,372 +96,92 @@ No manual triggers. No prompt engineering. Zero-latency dual-channel delivery.
 
 ---
 
-## 🔄 How It Works
+## Installation
 
-AlphaVision runs as a **subconscious background engine** — a silent Python service (`:5001`) that sits between SillyTavern and MateEngine and autonomously orchestrates two distinct communication channels:
+### Prerequisites
+- **Windows 10 / 11** (Win32 DWM & DirectShow APIs for screen/webcam capture)
+- **Python 3.10+**
+- **Google Gemini API Key** ([Google AI Studio](https://aistudio.google.com/apikey))
+- **SillyTavern** & **MateEngine** (with `unity_bridge_mod` patch for desktop overlay)
 
-| Channel | Trigger | Delivery Path | Purpose |
-|---------|---------|---------------|---------| 
-| **A — Ambient Pokes** | Brain engine fires spontaneous remark | `Dispatcher → POST :8787/api/chat` + `/spontaneous_pop` queue | Persistent desktop presence — teasing, nagging, one-liners |
-| **B — Direct Chat** | User types in MateEngine input box | `MateEngine → SillyTavern plugin → Gemini → POST :8787/api/chat` | Full conversational back-and-forth with Gemini character |
-
-The two channels share a **90-second ambient memory buffer** (`last_ambient_poke`): if she just poked you and you open the chat to reply, she remembers exactly what she said.
-
----
-
-## 🏗️ Architecture
-
-```mermaid
-graph TD
-    subgraph Perception["👁️ Perception Engine"]
-        CAM["📷 Webcam<br/><small>OpenCV + MediaPipe</small>"]
-        SCR["🖥️ Screen Capture<br/><small>Win32 DWM / MSS</small>"]
-        IDLE["⏱️ Idle Detection<br/><small>win32api</small>"]
-        WIN["📋 Window Titles<br/><small>win32gui</small>"]
-    end
-
-    subgraph Brain["🧠 Cognitive State Machine"]
-        STATE["State Tagger<br/><small>coding · physics · gaming<br/>browsing · studying</small>"]
-        HYS["Hysteresis Engine<br/><small>Debounce + Rate Limit</small>"]
-        GEN["Gemini Flash<br/><small>Remark Generator</small>"]
-    end
-
-    subgraph Dispatch["📡 Dispatcher"]
-        RATE["Rate Limiter<br/><small>15s cooldown</small>"]
-        DEDUP["Dedup Filter<br/><small>60s / 120s window</small>"]
-        QUEUE["Thought Queue"]
-    end
-
-    subgraph Delivery["🎯 Dual-Channel Delivery"]
-        CHA["<strong>Channel A</strong><br/>Ambient Pokes<br/><small>GET /spontaneous_pop</small>"]
-        CHB["<strong>Channel B</strong><br/>Direct Chat<br/><small>POST /v1/chat/completions</small>"]
-    end
-
-    subgraph Targets[""]
-        ME["🎭 MateEngine :8787<br/><small>Speech Bubbles · Lip Sync<br/>Expressions · Dialogue UI</small>"]
-        ST["💬 SillyTavern :8000<br/><small>Chat History · Extensions<br/>Character Context</small>"]
-    end
-
-    CAM --> STATE
-    SCR --> STATE
-    IDLE --> STATE
-    WIN --> STATE
-    STATE --> HYS
-    HYS --> GEN
-    GEN --> RATE
-    RATE --> DEDUP
-    DEDUP --> QUEUE
-    QUEUE --> CHA
-    QUEUE --> CHB
-    CHA --> ST
-    CHA --> ME
-    CHB --> ME
-    CHB --> ST
-
-    style Perception fill:#0d1117,stroke:#58a6ff,stroke-width:2px,color:#c9d1d9
-    style Brain fill:#0d1117,stroke:#bc8cff,stroke-width:2px,color:#c9d1d9
-    style Dispatch fill:#0d1117,stroke:#f778ba,stroke-width:2px,color:#c9d1d9
-    style Delivery fill:#0d1117,stroke:#3fb950,stroke-width:2px,color:#c9d1d9
-    style Targets fill:#0d1117,stroke:#d29922,stroke-width:2px,color:#c9d1d9
-```
-
-<details>
-<summary><strong>📊 Composite Vision Pipeline (v1.7)</strong></summary>
-
-```
-┌─────────────────────────────────────────────────┐
-│          Composite Frame (1024 × 576)            │
-│                                                  │
-│   Full Desktop Screen Capture                    │
-│   (scaled to 1024px width)                       │
-│                                                  │
-│                            ┌──────────────┐      │
-│                            │  📷 WEBCAM   │      │
-│                            │   280 × 210  │      │
-│                            │  PiP Inset   │      │
-│                            │  CLAHE + HDR │      │
-│                            └──────────────┘      │
-└─────────────────────────────────────────────────┘
-  ↓ JPEG ~28KB  ↓ ~258 tokens  ↓ ~2.5s Gemini RTT
-```
-
-The PiP composite sends a **single image** to Gemini containing both what's on your screen and your webcam feed — cutting latency from ~15s (two separate uploads) to ~2.5s.
-
-</details>
-
----
-
-## 💻 System Requirements
-
-| Requirement | Version |
-|:--|:--|
-| Windows | 10 / 11 (Win32 DWM API required) |
-| Python | 3.10+ |
-| MateEngine / DesktopMate | Modded build with `Assembly-CSharp.dll` patch |
-| SillyTavern | Latest (`main` branch) |
-| Google Gemini API Key | [Get one free](https://aistudio.google.com/apikey) |
-| Webcam | Optional — falls back gracefully to OS-only telemetry |
-
----
-
-## 🚀 Installation
-
-### 1 · Python Bridge Setup
-
-```bash
-git clone https://github.com/antrikshidk/AlphaVision-Bridge-Bridge-between-Sillytarven-and-Mate-Engine-.git
-cd AlphaVision-Bridge-Bridge-between-Sillytarven-and-Mate-Engine-
-
-python -m venv alpha_env
-call alpha_env\Scripts\activate       # Windows CMD
-pip install -r requirements.txt
-```
-
-Copy `.env.example` → `.env` and fill in your Gemini API key:
-
-```env
-GEMINI_API_KEY=your_key_here
-MATE_ENGINE_PORT=8787
-SILLYTAVERN_PORT=8000
-ALPHA_VISION_PORT=5001
-```
-
-### 2 · SillyTavern Extension + Plugin
-
-**Extension** (browser-side — runs AI generation and polls for spontaneous thoughts):
-```
-Copy  extensions/Extension-MateEngine/
-  →   SillyTavern/public/scripts/extensions/third-party/Extension-MateEngine/
-```
-
-**Server Plugin** (Node.js relay — exposes `/api/plugins/mateengine-chat/chat`):
-```
-Copy  extensions/mateengine-chat-plugin/
-  →   SillyTavern/plugins/mateengine-chat-plugin/
-```
-
-Restart SillyTavern. The **MateEngine Bridge** panel will appear in the Extensions drawer.
-
-### 3 · MateEngine Runtime + Unity DLL Patch
-
-AlphaVision requires a patched `Assembly-CSharp.dll` that exposes an HTTP server on port 8787 and routes incoming chat messages to the internal dialogue UI.
+### 3-Step Setup
 
 ```powershell
-cd unity_bridge_mod
-powershell -ExecutionPolicy Bypass -File patch_mateengine_dll.ps1
+# 1. Clone the repository & install pinned Python dependencies
+git clone https://github.com/antrikshidk/AlphaVision-Bridge.git
+cd AlphaVision-Bridge
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+
+# 2. Configure your local environment (copy templates)
+Copy-Item .env.example .env
+Copy-Item config.example.json config.json
+# Edit .env and set GEMINI_API_KEY (plus optional MATEENGINE_DIR / SILLYTAVERN_DIR)
+
+# 3. Run the bridge
+python AnimeVision.py
 ```
-
-The patcher uses `dnlib` to inject the `MateEngineBridge` HTTP listener class into the Unity runtime. After patching, place the patched DLL at:
-```
-MateEngineX_Data/Managed/Assembly-CSharp.dll
-```
-
-> **Verification:** When MateEngine launches, you should see in `%USERPROFILE%\AppData\LocalLow\Shinymoon\MateEngineX\Player.log`:
-> ```
-> [MateEngineBridge] ✔ Server started successfully on http://127.0.0.1:8787/
-> ```
-
-### 4 · SillyTavern API Configuration
-
-In SillyTavern's **API settings**, set the connection type to **OpenAI-compatible** and point it at AlphaVision:
-
-```
-API URL:  http://127.0.0.1:5001/v1
-Model:    gemini-2.5-flash-lite   (or any string — AlphaVision ignores it)
-```
-
-This routes SillyTavern's LLM calls through AlphaVision's bridge, which injects webcam snapshots and OS context before forwarding to Gemini.
-
-### 5 · One-Click Launch
-
-| Action | Command |
-|--------|---------|
-| **Silent background launch** (recommended) | Double-click `launch_alphavision.bat` |
-| **Foreground terminal** (debugging) | `call alpha_env\Scripts\activate && python AnimeVision.py` |
-| **Stop everything** | Double-click `Stop_AlphaVision.bat` |
-
----
-
-## ⚙️ Configuration Reference
-
-AlphaVision exposes a live config sync endpoint. The SillyTavern extension's **MateEngine Bridge** settings drawer writes directly to it:
 
 <details>
-<summary><strong>Extension Settings (synced to <code>/api/config</code>)</strong></summary>
+<summary><strong>Optional: SillyTavern Extension, Unity DLL Patch & One-Click Watchdog</strong></summary>
 
-| Setting | Default | Description |
-|---------|---------|-------------|
-| `enabled` | `true` | Master on/off for the entire bridge |
-| `spontaneousPokesEnabled` | `true` | Allow autonomous ambient remarks from brain engine |
-| `inChatPokeEnabled` | `true` | Pipe spontaneous remarks into SillyTavern active chat history |
-| `desktopBubblesEnabled` | `true` | Show speech bubbles on MateEngine desktop avatar |
-| `autoDismissBubbles` | `true` | Auto-clear speech bubble after timeout |
-| `bubbleDismissTimeoutSec` | `5` | Seconds before auto-clear |
-| `autoLipSync` | `true` | Trigger viseme/lip-sync on every message |
-| `visionUrl` | `http://127.0.0.1:5001` | AlphaVision bridge address |
-| `bridgeUrl` | `http://127.0.0.1:8787` | MateEngine bridge address |
-
-</details>
-
-<details>
-<summary><strong>Environment Variables (<code>.env</code>)</strong></summary>
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `GEMINI_API_KEY` | *(required)* | Google AI Studio API key |
-| `MODEL_NAME` | `gemini-2.5-flash-lite` | Gemini model for both chat and brain |
-| `MATE_ENGINE_PORT` | `8787` | MateEngine HTTP bridge port |
-| `SILLYTAVERN_PORT` | `8000` | SillyTavern web UI port |
-| `FLASK_PORT` | `5001` | AlphaVision Flask server port |
+1. **SillyTavern Extension & Server Plugin:**
+   - Copy `extensions/Extension-MateEngine/` into `SillyTavern/public/scripts/extensions/third-party/Extension-MateEngine/`.
+   - Copy `extensions/mateengine-chat-plugin/` into `SillyTavern/plugins/mateengine-chat-plugin/`.
+   - Point SillyTavern's OpenAI-compatible API endpoint to `http://127.0.0.1:5001/v1`.
+2. **MateEngine DLL Patch:**
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\unity_bridge_mod\patch_mateengine_dll.ps1 `
+     -DnlibPath "C:\path\to\dnlib.dll" `
+     -MateEngineDir "C:\path\to\MateEngine"
+   ```
+3. **Headless Watchdog Launch:** Run `start_alphavision.bat` / `launch_alphavision.bat` to start SillyTavern, AlphaVision, and MateEngine together, or `Stop_AlphaVision.bat` to stop all services cleanly.
 
 </details>
 
 ---
 
-## 🔌 Endpoint Reference
+## Configuration
 
-<details>
-<summary><strong>All API Endpoints</strong></summary>
+Copy `.env.example` to `.env` (and optionally `config.example.json` to `config.json`). Both `.env` and `config.json` are gitignored so keys and local directory paths stay strictly on your machine.
 
-| Port | Service | Endpoint | Method | Description |
-|------|---------|----------|--------|-------------|
-| **5001** | AlphaVision | `/v1/chat/completions` | POST | OpenAI-compatible chat bridge; injects vision context |
-| | | `/spontaneous_pop` | GET | O(1) pop of next queued ambient thought |
-| | | `/last_ambient_poke` | GET | Returns the active ambient poke (valid 90s window) |
-| | | `/api/config` | POST | Live config sync from SillyTavern extension |
-| | | `/health` | GET | Bridge and subconscious engine health check |
-| **8000** | SillyTavern | `/` | GET | Web conversational frontend |
-| | | `/api/plugins/mateengine-chat/chat` | POST | Server relay — MateEngine chat request |
-| | | `/api/plugins/mateengine-chat/pending` | GET | Poll for pending user messages |
-| | | `/api/plugins/mateengine-chat/response` | POST | Submit AI response for delivery |
-| **8787** | MateEngine | `/api/chat` | POST | Speech bubble + dialogue UI delivery |
-| | | `/api/status` | GET | Bridge health check |
-| | | `/api/expression` | POST | Set facial expression directly |
-| | | `/api/lipsync` | POST | Trigger viseme lip-sync |
-
-</details>
+| Variable | Default | Purpose |
+|---|---|---|
+| `GEMINI_API_KEY` | *(required)* | Your personal Google AI Studio key |
+| `MODEL_NAME` | `gemini-2.5-flash-lite` | Multimodal model for chat & brain engine |
+| `USER_NAME` | `User` | Display name referenced in companion prompts |
+| `FLASK_PORT` | `5001` | AlphaVision Flask HTTP bridge port |
+| `MATEENGINE_PORT` | `8787` | MateEngine Unity local HTTP bridge port |
+| `SILLYTAVERN_PORT` | `8000` | SillyTavern web client port |
+| `MATEENGINE_DIR` | *(optional)* | MateEngine folder for `supervisor.ps1` & patcher |
+| `SILLYTAVERN_DIR` | `../SillyTavern-Launcher/SillyTavern` | SillyTavern directory for `supervisor.ps1` |
 
 ---
 
-## 🧪 Test Suite
+## Hardware & Privacy
 
-AlphaVision ships with a comprehensive offline test suite — no camera, no MateEngine, no live API calls required.
+- **Zero Third-Party Telemetry:** AlphaVision runs 100% locally on `127.0.0.1` (`:5001`, `:8000`, `:8787`). Captured screen regions and webcam frames are encoded purely in RAM (`io.BytesIO`, zero disk image writes) and sent **exclusively to Google's Gemini endpoint under your own `GEMINI_API_KEY`**.
+- **Camera Fail-Safe:** Works cleanly without a webcam attached (`CameraWorker` falls back to screen + Win32 window telemetry automatically).
+- **Cursor-Safe Screen Capture:** Suppresses Win32 `CAPTUREBLT` (`mss.windows.CAPTUREBLT = 0`) so DWM never flickers your hardware mouse cursor.
 
-```bash
-call alpha_env\Scripts\activate
-python test_awareness.py
+---
+
+## Verification
+
+Run the offline unit test suite (mocks Gemini, webcam, and Unity sockets—no API key or hardware required):
+
+```powershell
+$env:GEMINI_API_KEY = "offline-test-key"
+.\.venv\Scripts\python.exe test_awareness.py
 ```
 
-```
---------------------------------------------------------------
-Ran 81 tests in 10.3s
-
-OK
-```
-
-<details>
-<summary><strong>All 18 Test Classes (81 tests)</strong></summary>
-
-| Test Class | What It Covers |
-|------------|---------------|
-| `TestPerceptionSnapshot` | Snapshot dataclass defaults and custom fields |
-| `TestWindowTagging` | Tag precedence: `physics`, `youtube`, `coding`, `gaming`, fallback |
-| `TestPerceptionEngineSignificanceGate` | 10s heartbeats, presence/window change significance |
-| `TestInternalStatePersistence` | JSON state round-trip (save + restore) |
-| `TestBrainStateMachine` | State transitions, rate-limiting, away/return/fatigue |
-| `TestDispatcher` | Rate-limit guard, 60s/120s dedup, queue enqueue, unreachable engine |
-| `TestChatBoxDebouncer` | 150ms flap rejection, 600ms open / 1000ms close transitions |
-| `TestFullPipeline` | End-to-end: perception → brain → dispatcher → callback |
-| `TestCameraWorkerFailSafe` | Non-blocking camera init timeout and fallback |
-| `TestCleanThoughtAndFormatting` | Pipe-stripping, 15-word cap, BMP glyph sanitization |
-| `TestSafeScreenGrabber` | CAPTUREBLT=0, 650ms throttle, foreground-window-triggered grab |
-| `TestAmbientPokeContext` | 90s poke retention, expiry, immediate clear on reply |
-| `TestIgnoringAndNaggingTriggers` | Tag-specific nagging triggers after 10min idle |
-| `TestThoughtQueueAndInputRouting` | Duplicate rejection, context-leak stripping |
-| `TestMediaPipeImportAndInChatSpontaneousPoking` | MediaPipe availability, in-chat poke formatting |
-| `TestVisionGatingAndBubbleDismissal` | Vision intent gating, bubble scheduling, JS routing checks |
-| `TestLowLightAndHighResVision` | 1024px composite screen + PiP webcam, CLAHE boost, degradation fallbacks |
-| `TestAntiSleepNagAndPrecedence` | Sleep-nag cooldown (35min), study tag priority over `late_night` |
-| `TestConfigSyncAndSpontaneousToggle` | Live config endpoint, brain/dispatcher enable/disable |
-
-</details>
-
----
-
-## 🔧 Troubleshooting
-
-<details>
-<summary><strong>Mouse cursor flickering</strong></summary>
-
-**Cause:** Win32 GDI `CAPTUREBLT` flag forces DWM to redraw the hardware cursor on every screen grab.  
-**Fix:** Already applied — `mss.windows.CAPTUREBLT = 0` in `engine/perception.py` and screen capture is capped to ≥650ms intervals.
-
-</details>
-
-<details>
-<summary><strong>Webcam shows <code>[PERCEPTION] Webcam unavailable/busy</code></strong></summary>
-
-**Cause:** Another app (Discord, Zoom, OBS) holds an exclusive lock on camera device 0.  
-**Fix:** `CameraWorker` uses `cv2.CAP_DSHOW` with a 2.0s init timeout. AlphaVision continues with OS-only telemetry (window titles + idle duration) — vision is optional.
-
-</details>
-
-<details>
-<summary><strong>MateEngine speech bubble stuck on <code>...</code></strong></summary>
-
-**Cause:** The SillyTavern extension's `processPendingChats()` was sending `showBubble: false` because `desktopBubblesEnabled` was `false` by default.  
-**Fix (shipped in v1.6):** Direct conversational replies now explicitly pass `showBubble=true` and `spontaneous=false`. The `...` loading state is always cleared.
-
-</details>
-
-<details>
-<summary><strong>Spontaneous remarks not appearing in SillyTavern chat</strong></summary>
-
-**Cause:** `inChatPokeEnabled` defaulted to `false`; and the chat bridge was clearing the thought queue on every user message.  
-**Fix (shipped in v1.6):** `inChatPokeEnabled` now defaults to `true`. The queue-clearing loop is removed — thoughts are preserved until SillyTavern polls them.
-
-</details>
-
-<details>
-<summary><strong><code>502 Bad Gateway</code> from SillyTavern</strong></summary>
-
-**Cause:** Flask process crashed — missing `GEMINI_API_KEY` or port 5001 conflict.  
-**Fix:** Check `.env` exists and has a valid key. `AnimeVision.py` auto-reclaims port 5001 on startup. Inspect `logs/alphavision.log`.
-
-</details>
-
-<details>
-<summary><strong>Duplicate speech bubbles</strong></summary>
-
-**Cause:** Chat box sensor flickering OPEN/CLOSED on sub-pixel rendering.  
-**Fix:** `ChatBoxDebouncer` enforces two-way hysteresis (0.6s open / 1.0s close). `Dispatcher` enforces a 15s rate-limit and 60s duplicate filter.
-
-</details>
-
----
-
-## 🤝 Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the full development setup guide.
-
-**Quick start:**
-1. Fork & clone the repo
-2. Create a venv with `requirements.txt`
-3. Run `python test_awareness.py` — all 81 tests must pass before you open a PR
-4. Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages
-
----
-
-## 📄 License
-
-Distributed under the **MIT License**. See [LICENSE](LICENSE) for details.
+See [CHANGELOG.md](CHANGELOG.md) for release history and [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines.
 
 ---
 
 <div align="center">
 
-**[⬆ Back to Top](#)**
-
-<sub>Built by <a href="https://github.com/antrikshidk">Antriksh</a> · Powered by <a href="https://ai.google.dev/">Google Gemini</a> · For MateEngine / DesktopMate on Windows</sub>
+<sub>Built by <a href="https://github.com/antrikshidk">antrikshidk</a> · Licensed under <a href="LICENSE">MIT</a></sub>
 
 </div>

@@ -2,13 +2,14 @@ import base64
 import io
 import os
 import sys
+from pathlib import Path
 
 # Ensure script executes in local alpha_env venv if accidentally invoked via global python
-_script_dir = os.path.dirname(os.path.abspath(__file__))
-_venv_py = os.path.join(_script_dir, "Scripts", "python.exe")
-if os.path.exists(_venv_py) and os.path.normcase(sys.executable) != os.path.normcase(_venv_py):
+BASE_DIR = Path(__file__).resolve().parent
+_venv_py = BASE_DIR / "Scripts" / "python.exe"
+if _venv_py.exists() and os.path.normcase(sys.executable) != os.path.normcase(str(_venv_py)):
     try:
-        os.execv(_venv_py, [_venv_py] + sys.argv)
+        os.execv(str(_venv_py), [str(_venv_py)] + sys.argv)
     except Exception:
         pass
 import re
@@ -64,9 +65,9 @@ from engine.brain import (
 from engine.dispatcher import Dispatcher, ThoughtQueue
 
 # ================= PRODUCTION LOGGING SETUP =================
-LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
+LOG_DIR = str(BASE_DIR / "logs")
 os.makedirs(LOG_DIR, exist_ok=True)
-LOG_FILE = os.path.join(LOG_DIR, "alphavision.log")
+LOG_FILE = str(BASE_DIR / "logs" / "alphavision.log")
 
 log_formatter = logging.Formatter(
     "%(asctime)s [%(name)s] %(levelname)s: %(message)s",
@@ -116,20 +117,35 @@ except Exception:
     pass
 
 # ================= CONFIGURATION =================
-# Strictly load API credentials from environment (.env)
-ENV_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
-load_dotenv(dotenv_path=ENV_PATH)
+# Strictly load API credentials & runtime settings from .env / optional config.json
+ENV_PATH = BASE_DIR / ".env"
+load_dotenv(dotenv_path=str(ENV_PATH))
+
+def _load_runtime_config() -> Dict[str, Any]:
+    cfg_path = BASE_DIR / "config.json"
+    if cfg_path.exists():
+        try:
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, dict):
+                    return data
+        except Exception:
+            pass
+    return {}
+
+_RUNTIME_CONFIG = _load_runtime_config()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
 if not GEMINI_API_KEY:
     raise ValueError(
-        "GEMINI_API_KEY missing! Ensure it is set in C:\\DriveD\\mate_engine\\MateEngineX_Data\\alpha_env\\.env"
+        f"GEMINI_API_KEY missing! Copy .env.example to .env at {ENV_PATH} and set GEMINI_API_KEY."
     )
 
-MODEL_NAME = os.getenv("MODEL_NAME", "gemini-3.5-flash-lite")
-MATEENGINE_PORT = int(os.getenv("MATEENGINE_PORT", 8787))
-SILLYTAVERN_PORT = int(os.getenv("SILLYTAVERN_PORT", 8000))
-FLASK_PORT = int(os.getenv("FLASK_PORT", 5001))
+MODEL_NAME = os.getenv("MODEL_NAME") or str(_RUNTIME_CONFIG.get("model_name") or "gemini-3.5-flash-lite")
+USER_NAME = (os.getenv("USER_NAME") or str(_RUNTIME_CONFIG.get("user_name") or "User")).strip() or "User"
+MATEENGINE_PORT = int(os.getenv("MATEENGINE_PORT") or _RUNTIME_CONFIG.get("mateengine_port") or 8787)
+SILLYTAVERN_PORT = int(os.getenv("SILLYTAVERN_PORT") or _RUNTIME_CONFIG.get("sillytavern_port") or 8000)
+FLASK_PORT = int(os.getenv("FLASK_PORT") or _RUNTIME_CONFIG.get("flask_port") or 5001)
 
 RANDOM_MSG_MIN_INTERVAL = int(os.getenv("RANDOM_MSG_MIN_INTERVAL", 180))
 RANDOM_MSG_MAX_INTERVAL = int(os.getenv("RANDOM_MSG_MAX_INTERVAL", 360))
@@ -612,7 +628,7 @@ def process_actions_and_clean_text(raw_text):
 _last_popped_pop: Optional[tuple[str, float]] = None
 _pop_lock = threading.Lock()
 
-_BRAIN_STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "brain_state.json")
+_BRAIN_STATE_FILE = str(BASE_DIR / "brain_state.json")
 
 
 def _load_persisted_spontaneous_enabled() -> bool:
@@ -933,7 +949,7 @@ def universal_chat_bridge(path=""):
         if poke and (time.time() - poke.get("timestamp", 0)) <= 90.0:
             poke_text = poke.get("text", "")
             if poke_text:
-                ambient_context = f'You recently remarked to Antriksh: "{poke_text}". He just opened the chat to respond.'
+                ambient_context = f'You recently remarked to {USER_NAME}: "{poke_text}". They just opened the chat to respond.'
                 last_poke_norm = " ".join(poke_text.lower().split())
             clear_last_ambient_poke()
 
@@ -956,18 +972,18 @@ def universal_chat_bridge(path=""):
 
         with memory_lock:
             recent_transcript = "\n".join(
-                f"{'Antriksh' if m['role'] == 'user' else 'Alpha'}: {m['content']}"
+                f"{USER_NAME if m['role'] == 'user' else 'Alpha'}: {m['content']}"
                 for m in conversation_memory[-MAX_SLIDING_HISTORY:]
             )
 
         # 2. Ephemeral System Instruction & Always-On Multimodal Chat Prompt
         system_instruction_lines = [
-            "You are Alpha, a sharp-eyed, playful desktop anime companion with live vision and desktop control sitting on Antriksh's screen.",
-            "You have Antriksh's live SCREEN image, live WEBCAM image, and optional high-res zoom crop attached to this conversation turn.",
+            f"You are Alpha, a sharp-eyed, playful desktop anime companion with live vision and desktop control sitting on {USER_NAME}'s screen.",
+            f"You have {USER_NAME}'s live SCREEN image, live WEBCAM image, and optional high-res zoom crop attached to this conversation turn.",
             "CRITICAL INSTRUCTIONS FOR CHAT INPUT ROUTING:",
-            "1. Respond directly, conversationally, and naturally to Antriksh's typed message.",
-            "2. Ground visual references strictly in what is visible in the attached screen/webcam pixels—use them naturally whenever helpful, without hijacking his topic.",
-            "3. Keep casual banter to 1-2 short, punchy sentences, OR give a complete, clear step-by-step solution when Antriksh asks a math/code/homework question on screen.",
+            f"1. Respond directly, conversationally, and naturally to {USER_NAME}'s typed message.",
+            "2. Ground visual references strictly in what is visible in the attached screen/webcam pixels—use them naturally whenever helpful, without hijacking their topic.",
+            f"3. Keep casual banter to 1-2 short, punchy sentences, OR give a complete, clear step-by-step solution when {USER_NAME} asks a math/code/homework question on screen.",
             "DESKTOP ACTIONS (only use when explicitly asked to control PC/media):",
             "- [[ACTION: media, playpause]] / [[ACTION: media, next]] / [[ACTION: media, prev]]",
             "- [[ACTION: media, volup]] / [[ACTION: media, voldown]]",
@@ -977,7 +993,7 @@ def universal_chat_bridge(path=""):
         ]
         if spontaneous_history_lines:
             system_instruction_lines.append(
-                "[Recent Spontaneous Desktop Remarks You Just Said (remember if Antriksh replies to them):]\n"
+                f"[Recent Spontaneous Desktop Remarks You Just Said (remember if {USER_NAME} replies to them):]\n"
                 + "\n".join(spontaneous_history_lines)
             )
         if ambient_context:
@@ -986,8 +1002,8 @@ def universal_chat_bridge(path=""):
 
         user_content_str = (
             f"Recent Conversation:\n{recent_transcript}\n\n"
-            f"Antriksh: {user_msg}\n"
-            f"Alpha (reply directly to Antriksh's message '{user_msg}'):"
+            f"{USER_NAME}: {user_msg}\n"
+            f"Alpha (reply directly to {USER_NAME}'s message '{user_msg}'):"
         )
 
         # Always attach fresh separate screen + webcam (+ high-res ROI crop) frames on every chat turn
@@ -1144,6 +1160,7 @@ def _launch_subconscious_engine():
         gemini_model=brain_fast_model,
         visual_fetcher=lambda include_roi=True: get_live_visual_dict(force_fresh=True, include_roi=include_roi),
         require_vision=True,
+        user_name=USER_NAME,
     )
 
     # Dedicated PerceptionEngine with built-in non-blocking CameraWorker (2.0s init timeout)

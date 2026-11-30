@@ -1,7 +1,46 @@
-$ErrorActionPreference = "Stop"
-Add-Type -Path "C:\DriveD\dnSpy-netframework\bin\dnlib.dll"
+param(
+    [string]$DnlibPath = $env:DNLIB_PATH,
+    [string]$MateEngineDir = $env:MATEENGINE_DIR
+)
 
-$managedDir = "C:\DriveD\MateEngineWin3.2 modded\MateEngineX_Data\Managed"
+$ErrorActionPreference = "Stop"
+
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$cfgPath = Join-Path $repoRoot "config.json"
+$cfg = $null
+if (Test-Path $cfgPath) {
+    try { $cfg = Get-Content -Path $cfgPath -Raw | ConvertFrom-Json } catch { }
+}
+$envMap = @{}
+$envPath = Join-Path $repoRoot ".env"
+if (Test-Path $envPath) {
+    Get-Content -Path $envPath | ForEach-Object {
+        if ($_ -match '^\s*([^#][^=]+?)\s*=\s*(.*)\s*$') {
+            $envMap[$matches[1].Trim()] = $matches[2].Trim()
+        }
+    }
+}
+
+if ([string]::IsNullOrWhiteSpace($DnlibPath)) {
+    if ($envMap.ContainsKey("DNLIB_PATH") -and $envMap["DNLIB_PATH"]) { $DnlibPath = $envMap["DNLIB_PATH"] }
+    elseif ($cfg -and $cfg.dnlib_path) { $DnlibPath = [string]$cfg.dnlib_path }
+    else { $DnlibPath = Join-Path $PSScriptRoot "dnlib.dll" }
+}
+if ([string]::IsNullOrWhiteSpace($MateEngineDir)) {
+    if ($envMap.ContainsKey("MATEENGINE_DIR") -and $envMap["MATEENGINE_DIR"]) { $MateEngineDir = $envMap["MATEENGINE_DIR"] }
+    elseif ($cfg -and $cfg.mateengine_dir) { $MateEngineDir = [string]$cfg.mateengine_dir }
+    else { $MateEngineDir = Split-Path -Parent (Split-Path -Parent $repoRoot) }
+}
+
+if (-not (Test-Path $DnlibPath)) {
+    throw "dnlib.dll not found at '$DnlibPath'. Pass -DnlibPath or set DNLIB_PATH in .env / config.json."
+}
+$managedDir = Join-Path $MateEngineDir "MateEngineX_Data\Managed"
+if (-not (Test-Path $managedDir)) {
+    throw "MateEngine Managed directory not found at '$managedDir'. Pass -MateEngineDir or set MATEENGINE_DIR in .env / config.json."
+}
+
+Add-Type -Path $DnlibPath
 $srcDll = Join-Path $managedDir "Assembly-CSharp.dll.before_patch"
 $targetDll = Join-Path $managedDir "Assembly-CSharp.dll"
 $corePath = Join-Path $managedDir "UnityEngine.CoreModule.dll"

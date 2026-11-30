@@ -27,6 +27,7 @@ import queue
 import datetime
 from collections import deque
 from dataclasses import dataclass, asdict
+from pathlib import Path
 from typing import Optional, List, Dict, Any
 
 import google.generativeai as genai
@@ -38,8 +39,7 @@ logger = logging.getLogger("alphavision.brain")
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
-_STATE_FILE     = os.path.join(os.path.dirname(__file__), "..", "brain_state.json")
-_STATE_FILE     = os.path.normpath(_STATE_FILE)
+_STATE_FILE     = str(Path(__file__).resolve().parent.parent / "brain_state.json")
 
 MIN_SPONTANEOUS_INTERVAL  = 5 * 60     # 5 min absolute floor
 MAX_SPONTANEOUS_INTERVAL  = 10 * 60    # 10 min normal ceiling
@@ -195,7 +195,7 @@ class InternalState:
 # Persona prompt templates (lean & fast for <800ms Flash Lite roundtrips)
 # ---------------------------------------------------------------------------
 _PERSONA_HEADER = (
-    "You are Alpha, a sharp-eyed desktop anime companion sitting on Antriksh's screen.\n"
+    "You are Alpha, a sharp-eyed desktop anime companion sitting on {user_name}'s screen.\n"
     "Make ONE short, candid remark (max 15 words) grounded strictly in what you ACTUALLY SEE in the attached images.\n"
     "GROUNDING RULES:\n"
     "  1. Read directly from the attached SCREEN image (and optional HIGH-RES ZOOM CROP) plus the WEBCAM image.\n"
@@ -204,103 +204,103 @@ _PERSONA_HEADER = (
     "  4. Use dry wit and playful teasing rather than defaulting to sleep nagging.\n"
     "STRICT CONSTRAINTS:\n"
     "  - Never sound like an assistant or customer service. No help offers ('How can I help?').\n"
-    "  - Do NOT default to nagging about sleep, telling him to go to bed, or calling him a zombie.\n"
+    "  - Do NOT default to nagging about sleep, telling them to go to bed, or calling them a zombie.\n"
     "  - No emojis. Output ONLY the single spoken sentence.\n\n"
 )
 
 _SITUATION_PROMPTS: Dict[str, str] = {
     "returned_long": (
-        "Antriksh just came back after being away for {away_min:.0f} minutes. "
-        "Make a dry, amused comment about his return — something between relief and mild sarcasm."
+        "{user_name} just came back after being away for {away_min:.0f} minutes. "
+        "Make a dry, amused comment about their return — something between relief and mild sarcasm."
     ),
     "returned_short": (
-        "Antriksh stepped away briefly and just returned. "
+        "{user_name} stepped away briefly and just returned. "
         "One quick offhand comment. Don't make a big deal of it."
     ),
     "late_night_coding": (
-        "It is {hour}:00 and Antriksh is writing code in '{active_window}'. "
-        "Make a clever, witty companion remark about his coding focus at this quiet hour."
+        "It is {hour}:00 and {user_name} is writing code in '{active_window}'. "
+        "Make a clever, witty companion remark about their coding focus at this quiet hour."
     ),
     "late_night_gaming": (
-        "It is {hour}:00 and Antriksh is gaming in '{active_window}'. "
-        "Make a playful remark teasing his gameplay or late-night gaming focus."
+        "It is {hour}:00 and {user_name} is gaming in '{active_window}'. "
+        "Make a playful remark teasing their gameplay or late-night gaming focus."
     ),
     "late_night_browsing": (
-        "It is {hour}:00 and Antriksh is working on '{active_window}'. "
-        "Make a sharp, observational comment about what he is browsing or reading."
+        "It is {hour}:00 and {user_name} is working on '{active_window}'. "
+        "Make a sharp, observational comment about what they are browsing or reading."
     ),
     "fatigue_cue": (
-        "Antriksh rubbed his eyes or paused while working on '{active_window}'. "
-        "Make a brief, witty observation about his concentration without nagging him to sleep."
+        "{user_name} rubbed their eyes or paused while working on '{active_window}'. "
+        "Make a brief, witty observation about their concentration without nagging them to sleep."
     ),
     "long_idle": (
-        "Antriksh has been idle for {idle_min:.0f} minutes but the screen is on. "
-        "He's probably spacing out. One dry comment."
+        "{user_name} has been idle for {idle_min:.0f} minutes but the screen is on. "
+        "They're probably spacing out. One dry comment."
     ),
     "activity_shift": (
-        "Antriksh just switched from {prev_tag} to {curr_tag}. "
+        "{user_name} just switched from {prev_tag} to {curr_tag}. "
         "One casual, observational comment about the context switch."
     ),
     "ambient_coding": (
-        "Antriksh is coding in '{active_window}'. "
-        "Make a dry, clever companion observation about his programming workflow."
+        "{user_name} is coding in '{active_window}'. "
+        "Make a dry, clever companion observation about their programming workflow."
     ),
     "ambient_gaming": (
-        "Antriksh is gaming in '{active_window}'. A short playful or teasing remark."
+        "{user_name} is gaming in '{active_window}'. A short playful or teasing remark."
     ),
     "ambient_physics": (
-        "Antriksh is studying physics or solving science formulas in '{active_window}'. "
-        "Make one playful, teasing companion remark about physics and his big brain."
+        "{user_name} is studying physics or solving science formulas in '{active_window}'. "
+        "Make one playful, teasing companion remark about physics and their big brain."
     ),
     "ambient_reading": (
-        "Antriksh is reading a document or PDF ('{active_window}'). "
-        "Make a witty, curious remark about the reading material or how intently he is staring at the page."
+        "{user_name} is reading a document or PDF ('{active_window}'). "
+        "Make a witty, curious remark about the reading material or how intently they are staring at the page."
     ),
     "ambient_study": (
-        "Antriksh is studying or solving formulas in '{active_window}'. "
-        "Make a sharp, playful companion comment about his study session or academic grind."
+        "{user_name} is studying or solving formulas in '{active_window}'. "
+        "Make a sharp, playful companion comment about their study session or academic grind."
     ),
     "ignoring_coding": (
-        "Antriksh has been staring at code for {ignoring_min:.0f} minutes without talking to you or opening chat. "
-        "Make a dry, teasing poke telling him to take a break and talk to you."
+        "{user_name} has been staring at code for {ignoring_min:.0f} minutes without talking to you or opening chat. "
+        "Make a dry, teasing poke telling them to take a break and talk to you."
     ),
     "ignoring_browsing": (
-        "Antriksh has been browsing the web for {ignoring_min:.0f} minutes without talking to you. "
-        "Ask if he is just going to leave you sitting here while he browses, teasingly."
+        "{user_name} has been browsing the web for {ignoring_min:.0f} minutes without talking to you. "
+        "Ask if they are just going to leave you sitting here while browsing, teasingly."
     ),
     "ignoring_physics": (
-        "Antriksh has been studying physics equations for {ignoring_min:.0f} minutes without talking to you. "
-        "Tease him playfully about his physics obsession and demand he take a break to talk to you."
+        "{user_name} has been studying physics equations for {ignoring_min:.0f} minutes without talking to you. "
+        "Tease them playfully about their physics obsession and demand a quick break to talk to you."
     ),
     "ignoring_study": (
-        "Antriksh has been deep in study material in '{active_window}' for {ignoring_min:.0f} minutes without talking to you. "
-        "Playfully demand that he take a quick breather to talk to you."
+        "{user_name} has been deep in study material in '{active_window}' for {ignoring_min:.0f} minutes without talking to you. "
+        "Playfully demand that they take a quick breather to talk to you."
     ),
     "ignoring_gaming": (
-        "Antriksh has been gaming for {ignoring_min:.0f} minutes completely ignoring you. "
-        "Make a playful, teasing remark asking if his game is more interesting than you."
+        "{user_name} has been gaming for {ignoring_min:.0f} minutes completely ignoring you. "
+        "Make a playful, teasing remark asking if their game is more interesting than you."
     ),
     "ignoring_nag": (
-        "Antriksh has been active on his PC for {ignoring_min:.0f} minutes without opening chat to talk to you. "
-        "Make an attention-seeking, nagging companion comment demanding he talk to you."
+        "{user_name} has been active on their PC for {ignoring_min:.0f} minutes without opening chat to talk to you. "
+        "Make an attention-seeking, nagging companion comment demanding they talk to you."
     ),
     "ambient_general": (
         "Glance at the attached screen and webcam images. Make one short, specific comment about what is visibly happening."
     ),
     "screen_error_flash": (
-        "A red error, stacktrace, or warning just appeared on Antriksh's screen. "
+        "A red error, stacktrace, or warning just appeared on {user_name}'s screen. "
         "Read what is visible in the screen/zoom crop and tease or react sharply to it."
     ),
     "screen_delta_shift": (
-        "What is on Antriksh's screen just changed noticeably. "
+        "What is on {user_name}'s screen just changed noticeably. "
         "Comment directly on what visibly appeared (the page, video, code, or problem)."
     ),
     "cam_attention_cue": (
-        "Antriksh just moved, leaned closer, or held something up on the webcam. "
+        "{user_name} just moved, leaned closer, or held something up on the webcam. "
         "React directly to what you see on the webcam feed."
     ),
     "eye_contact_caught": (
-        "Antriksh looked straight into the camera toward you. Catch him looking with one playful line."
+        "{user_name} looked straight into the camera toward you. Catch them looking with one playful line."
     ),
 }
 
@@ -321,12 +321,14 @@ class BrainEngine:
         gemini_model,           # configured FastGeminiClient or GenerativeModel
         visual_fetcher=None,    # callable(include_roi=True) -> dict(screen_blob, cam_blob, focus_crop_blob)
         require_vision: bool = False,
+        user_name: Optional[str] = None,
     ):
         self._snap_q   = snapshot_queue
         self._remark_cb = remark_callback
         self._model    = gemini_model
         self._visual_fetcher = visual_fetcher
         self._require_vision = require_vision
+        self._user_name = (user_name or os.getenv("USER_NAME") or "User").strip() or "User"
         self._stop     = threading.Event()
         self._lock     = threading.Lock()
 
@@ -657,8 +659,9 @@ class BrainEngine:
         now = time.time()
         sleep_on_cooldown = (now - self._state.last_sleep_comment_timestamp) < SLEEP_COMMENT_COOLDOWN
 
-        active_win = snap.active_window or "his screen"
+        active_win = snap.active_window or "the active window"
         fmt_vars = {
+            "user_name":     self._user_name,
             "hour":          snap.hour,
             "away_min":      kwargs.get("away_min", 0),
             "idle_min":      snap.idle_seconds / 60,
@@ -673,11 +676,13 @@ class BrainEngine:
         except KeyError:
             situation_desc = template
 
+        persona_header = _PERSONA_HEADER.format(user_name=self._user_name)
+
         neg_clause = ""
         if sleep_on_cooldown:
             neg_clause = (
                 "\nNEGATIVE CONSTRAINT: Do NOT mention sleep, bed, bedtime, tiredness, resting, or zombies. "
-                "Talk strictly about the document, active application, visible actions, or his work."
+                "Talk strictly about the document, active application, visible actions, or their work."
             )
 
         with self._lock:
@@ -691,7 +696,7 @@ class BrainEngine:
             )
 
         prompt = (
-            f"{_PERSONA_HEADER}"
+            f"{persona_header}"
             f"SITUATION: {situation_desc}\n"
             f"USER_STATE: {self._state.user_state} | MOOD: {self._state.mood_state} | EYE_CONTACT: {snap.eye_contact}"
             f"{neg_clause}{recent_clause}\n"
@@ -760,8 +765,8 @@ class BrainEngine:
                 # Attempt one fast recovery prompt keeping attached visual frames
                 try:
                     recovery_prompt = (
-                        f"{_PERSONA_HEADER}"
-                        f"Make ONE short, witty remark strictly about what is visible on his screen or camera right now. "
+                        f"{persona_header}"
+                        f"Make ONE short, witty remark strictly about what is visible on their screen or camera right now. "
                         f"Do NOT mention sleep, bed, or being tired under any circumstance.\n"
                         f"Alpha:"
                     )

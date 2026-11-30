@@ -5,14 +5,42 @@
 
 $ErrorActionPreference = "SilentlyContinue"
 
-# Define authoritative paths
-$BaseDir          = "C:\DriveD\mate_engine"
-$SillyTavernDir   = "$BaseDir\SillyTavern-Launcher\SillyTavern"
-$AlphaEnvDir      = "$BaseDir\MateEngineX_Data\alpha_env"
-$PythonwExe       = "$AlphaEnvDir\Scripts\pythonw.exe"
-$PythonExe        = "$AlphaEnvDir\Scripts\python.exe"
-$MateEngineDir    = "C:\DriveD\MateEngineWin3.2 modded"
-$MateEngineExe    = "$MateEngineDir\MateEngineX.exe"
+# Define authoritative relative paths (override via environment variables or config.json)
+$AlphaEnvDir = $PSScriptRoot
+$BaseDir = Split-Path -Parent (Split-Path -Parent $AlphaEnvDir)
+
+$CfgPath = Join-Path $AlphaEnvDir "config.json"
+$ConfigJson = $null
+if (Test-Path $CfgPath) {
+    try { $ConfigJson = Get-Content -Path $CfgPath -Raw | ConvertFrom-Json } catch { }
+}
+
+$EnvFileMap = @{}
+$EnvPath = Join-Path $AlphaEnvDir ".env"
+if (Test-Path $EnvPath) {
+    Get-Content -Path $EnvPath | ForEach-Object {
+        if ($_ -match '^\s*([^#][^=]+?)\s*=\s*(.*)\s*$') {
+            $EnvFileMap[$matches[1].Trim()] = $matches[2].Trim()
+        }
+    }
+}
+
+function Resolve-ConfigPath([string]$envKey, [string]$cfgKey, [string]$defaultRel) {
+    $val = [Environment]::GetEnvironmentVariable($envKey)
+    if ([string]::IsNullOrWhiteSpace($val) -and $EnvFileMap.ContainsKey($envKey)) { $val = $EnvFileMap[$envKey] }
+    if ([string]::IsNullOrWhiteSpace($val) -and $ConfigJson -and $ConfigJson.$cfgKey) { $val = [string]$ConfigJson.$cfgKey }
+    if ([string]::IsNullOrWhiteSpace($val)) { $val = $defaultRel }
+    if ([string]::IsNullOrWhiteSpace($val)) { return "" }
+    if ([System.IO.Path]::IsPathRooted($val)) { return $val }
+    return [System.IO.Path]::GetFullPath((Join-Path $AlphaEnvDir $val))
+}
+
+$SillyTavernDir = Resolve-ConfigPath "SILLYTAVERN_DIR" "sillytavern_dir" (Join-Path $BaseDir "SillyTavern-Launcher\SillyTavern")
+$MateEngineDir  = Resolve-ConfigPath "MATEENGINE_DIR" "mateengine_dir" (Split-Path -Parent $AlphaEnvDir)
+$MateEngineExe  = if ($MateEngineDir) { Join-Path $MateEngineDir "MateEngineX.exe" } else { "" }
+
+$PythonwExe = Join-Path $AlphaEnvDir "Scripts\pythonw.exe"
+$PythonExe  = Join-Path $AlphaEnvDir "Scripts\python.exe"
 
 if (-not (Test-Path $PythonwExe)) {
     if (Test-Path "$AlphaEnvDir\alpha_env\Scripts\pythonw.exe") {

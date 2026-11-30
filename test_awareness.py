@@ -629,13 +629,13 @@ class TestCleanThoughtAndFormatting(unittest.TestCase):
     def test_strip_high_unicode_and_emojis(self):
         """Characters outside Basic Multilingual Plane (BMP) must be stripped to prevent Unity box rendering."""
         from engine.brain import sanitize_dialogue_text
-        raw = "Hello Antriksh 😊! Studying chemistry 🚀 or physics 🧪? | Option 2"
+        raw = "Hello User 😊! Studying chemistry 🚀 or physics 🧪? | Option 2"
         cleaned = clean_thought(raw)
         self.assertNotIn("😊", cleaned)
         self.assertNotIn("🚀", cleaned)
         self.assertNotIn("🧪", cleaned)
         self.assertNotIn("|", cleaned)
-        self.assertEqual(cleaned, "Hello Antriksh ! Studying chemistry or physics ?")
+        self.assertEqual(cleaned, "Hello User ! Studying chemistry or physics ?")
 
         # Verify sanitize_dialogue_text
         sanitized = sanitize_dialogue_text("Unity 🎮 text test 🤖")
@@ -1112,7 +1112,7 @@ class TestAntiSleepNagAndPrecedence(unittest.TestCase):
         brain._state.last_sleep_comment_timestamp = time.time() - 300.0  # 5 mins ago (within 35m cooldown)
 
         mock_resp = MagicMock()
-        mock_resp.text = "You look like a walking zombie, Antriksh. Go to bed."
+        mock_resp.text = "You look like a walking zombie, User. Go to bed."
         mock_model.generate_content.return_value = mock_resp
 
         snap = PerceptionSnapshot(presence=True, active_window="book.pdf - SumatraPDF", idle_seconds=10.0)
@@ -1554,7 +1554,7 @@ class TestSharpVisionDeltaAndLatency(unittest.TestCase):
         self.assertEqual(AnimeVision.brain_fast_model.default_max_tokens, 45)
 
         disp = Dispatcher(mateengine_port=19996, shared_thought_queue=queue.Queue(), min_interval_sec=0.0)
-        disp.push("Matrix math and YouTube dogs? Pick a lane, Antriksh.")
+        disp.push("Matrix math and YouTube dogs? Pick a lane, User.")
         history = disp.get_recent_remarks()
         self.assertEqual(len(history), 1)
         self.assertIn("Matrix math", history[0]["text"])

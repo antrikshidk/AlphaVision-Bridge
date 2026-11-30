@@ -33,8 +33,8 @@ Thank you for your interest in contributing! AlphaVision Bridge is a living proj
 
 ```bash
 # 1. Clone the repo
-git clone https://github.com/antrikshidk/AlphaVision-Bridge-Bridge-between-Sillytarven-and-Mate-Engine-
-cd AlphaVision-Bridge-Bridge-between-Sillytarven-and-Mate-Engine-
+git clone https://github.com/antrikshidk/AlphaVision-Bridge.git
+cd AlphaVision-Bridge
 
 # 2. Create and activate a virtual environment (Windows)
 python -m venv alpha_env
@@ -201,4 +201,4 @@ test(awareness): add 3 tests for ambient poke memory window
 
 ---
 
-*If you have questions, open a [GitHub Discussion](https://github.com/antrikshidk/AlphaVision-Bridge-Bridge-between-Sillytarven-and-Mate-Engine-/discussions) or file an issue using the bug report template.*
+*If you have questions, open a [GitHub Discussion](https://github.com/antrikshidk/AlphaVision-Bridge/discussions) or file an issue using the bug report template.*

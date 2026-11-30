@@ -11,8 +11,12 @@ permissions:
 
 jobs:
   test:
-    name: Test Suite
+    name: Offline Test Suite
     runs-on: windows-latest
+
+    env:
+      GEMINI_API_KEY: ci-offline-test-key
+      USER_NAME: User
 
     steps:
       - name: Checkout repository

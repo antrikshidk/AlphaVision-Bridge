@@ -1182,7 +1182,7 @@ async function processPendingChats() {
                 // Explicitly resolve user persona name so user turns never render with character name 'Alpha'
                 const effectiveUserName = (context.name1 && context.name1.toLowerCase() !== (context.name2 || 'Alpha').toLowerCase())
                     ? context.name1
-                    : 'Antriksh';
+                    : 'User';
                 await sendMessageAsUser(rawUserMessage, '', null, false, effectiveUserName);
 
                 // Ensure UI display DOM strips out any injected prefix before saving to chat history
