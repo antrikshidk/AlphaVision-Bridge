@@ -1,0 +1,46 @@
+{
+  "vision_backend": "gemini",
+  "gemini": {
+    "api_key": "",
+    "model": "gemini-3.5-flash-lite",
+    "thinking_level": "MINIMAL",
+    "max_output_tokens": 450
+  },
+  "openai_compatible": {
+    "base_url": "http://localhost:11434/v1",
+    "api_key": "not-needed",
+    "model": "qwen2.5vl:7b",
+    "max_tokens": 450
+  },
+  "vision": {
+    "screen_enabled": true,
+    "webcam_enabled": true,
+    "roi_crop_enabled": true,
+    "spontaneous_enabled": true,
+    "delta_sensitivity": 0.08
+  },
+  "tts": {
+    "provider": "sapi",
+    "voice": "af_heart",
+    "speed": 1.0,
+    "kokoro_model_path": "",
+    "kokoro_voices_path": "",
+    "openai_tts_url": "http://localhost:8880/v1/audio/speech",
+    "openai_tts_model": "kokoro",
+    "lipsync_enabled": true
+  },
+  "persona": {
+    "preset": "Playful Companion",
+    "user_name": "User"
+  },
+  "paths": {
+    "mateengine_dir": "",
+    "sillytavern_dir": "",
+    "dnlib_path": ""
+  },
+  "ports": {
+    "flask_port": 5001,
+    "mateengine_port": 8787,
+    "sillytavern_port": 8000
+  }
+}
