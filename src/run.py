@@ -5,9 +5,10 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
-ROOT = Path(__file__).resolve().parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+SRC_DIR = Path(__file__).resolve().parent
+ROOT = SRC_DIR.parent
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
 
 from core.studio_config import DEFAULT_CONFIG_PATH, load_studio_config
 from ui.launcher import AlphaVisionStudioWindow, CYBERPUNK_QSS

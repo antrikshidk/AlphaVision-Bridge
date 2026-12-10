@@ -17,9 +17,9 @@ if exist "%PY_EXE%" (
     if exist "%ROOT%\studio_config.json" (
         echo [READY] AlphaVision is already installed. Launching Control Deck...
         if exist "%PY_DIR%\pythonw.exe" (
-            start "" "%PY_DIR%\pythonw.exe" "%ROOT%\run.py"
+            start "" "%PY_DIR%\pythonw.exe" "%ROOT%\src\run.py"
         ) else (
-            start "" "%PY_EXE%" "%ROOT%\run.py"
+            start "" "%PY_EXE%" "%ROOT%\src\run.py"
         )
         exit /b 0
     )
@@ -42,7 +42,7 @@ if not exist "%PY_EXE%" (
     del /q "%PY_ZIP%" >nul 2>&1
 
     powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-        "$pth = '%PY_DIR%\python311._pth'; $c = Get-Content $pth; $c = $c -replace '#import site','import site'; $c += '..\\..'; Set-Content -Path $pth -Value $c"
+        "$pth = '%PY_DIR%\python311._pth'; $c = Get-Content $pth; $c = $c -replace '#import site','import site'; $c += '..\\..'; $c += '..\\..\\src'; Set-Content -Path $pth -Value $c"
 
     echo [2/4] Bootstrapping pip...
     powershell -NoProfile -ExecutionPolicy Bypass -Command ^
@@ -62,7 +62,7 @@ if errorlevel 1 (
 )
 
 echo [4/4] Running bootstrap.py (models, MateEngine patch, shortcut, first-boot)...
-"%PY_EXE%" "%ROOT%\bootstrap.py"
+"%PY_EXE%" "%ROOT%\src\bootstrap.py"
 if errorlevel 1 (
     echo [WARN] Bootstrap exited with an error. Check the output above.
     pause

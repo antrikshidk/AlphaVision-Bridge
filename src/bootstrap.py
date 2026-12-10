@@ -10,9 +10,10 @@ import urllib.request
 from pathlib import Path
 from typing import Optional
 
-ROOT = Path(__file__).resolve().parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+SRC_DIR = Path(__file__).resolve().parent
+ROOT = SRC_DIR.parent
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
 
 KOKORO_FILES = {
     "kokoro-v1.0.onnx": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx",
@@ -97,7 +98,7 @@ def scan_sillytavern_dir() -> Optional[Path]:
 
 
 def install_sillytavern_extension(st_dir: Path):
-    src_ext = ROOT / "extensions" / "Extension-MateEngine"
+    src_ext = SRC_DIR / "extensions" / "Extension-MateEngine"
     if not src_ext.exists():
         return
     dst_ext = st_dir / "public" / "scripts" / "extensions" / "third-party" / "Extension-MateEngine"
@@ -110,7 +111,7 @@ def create_desktop_shortcut():
     pythonw = ROOT / ".runtime" / "python" / "pythonw.exe"
     if not pythonw.exists():
         pythonw = Path(sys.executable).with_name("pythonw.exe")
-    run_py = ROOT / "run.py"
+    run_py = SRC_DIR / "run.py"
     ps = (
         f"$w = New-Object -ComObject WScript.Shell; "
         f"$s = $w.CreateShortcut(\"$env:USERPROFILE\\Desktop\\Launch AlphaVision.lnk\"); "
@@ -153,7 +154,7 @@ def main():
     if st_dir is not None:
         install_sillytavern_extension(st_dir)
 
-    patcher = ROOT / "unity_bridge_mod" / "patch_mateengine_dll.ps1"
+    patcher = SRC_DIR / "unity_bridge_mod" / "patch_mateengine_dll.ps1"
     if me_dir is not None and patcher.exists():
         print("[BOOTSTRAP] Applying MateEngine Unity bridge patch...")
         subprocess.run(
@@ -166,8 +167,8 @@ def main():
     python_exe = ROOT / ".runtime" / "python" / "python.exe"
     if not python_exe.exists():
         python_exe = Path(sys.executable)
-    print("[BOOTSTRAP] Launching run.py...")
-    subprocess.Popen([str(python_exe), str(ROOT / "run.py")], cwd=str(ROOT))
+    print("[BOOTSTRAP] Launching src/run.py...")
+    subprocess.Popen([str(python_exe), str(SRC_DIR / "run.py")], cwd=str(ROOT))
 
 
 if __name__ == "__main__":

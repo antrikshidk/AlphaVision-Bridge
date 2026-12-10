@@ -35,5 +35,5 @@ jobs:
 
       - name: Run test suite
         env:
-          PYTHONPATH: .
+          PYTHONPATH: src
         run: python tests/test_awareness.py -v

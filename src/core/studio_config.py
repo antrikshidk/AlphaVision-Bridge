@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict
 
-STUDIO_ROOT = Path(__file__).resolve().parent.parent
+STUDIO_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_CONFIG_PATH = STUDIO_ROOT / "studio_config.json"
 
 

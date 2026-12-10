@@ -6,7 +6,9 @@ from pathlib import Path
 
 # Ensure script executes in local alpha_env venv if accidentally invoked via global python
 BASE_DIR = Path(__file__).resolve().parent
-STUDIO_ROOT = BASE_DIR
+STUDIO_ROOT = BASE_DIR.parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
 if str(STUDIO_ROOT) not in sys.path:
     sys.path.insert(0, str(STUDIO_ROOT))
 

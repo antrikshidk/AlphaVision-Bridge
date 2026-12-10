@@ -27,9 +27,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-STUDIO_ROOT = Path(__file__).resolve().parent.parent
-if str(STUDIO_ROOT) not in sys.path:
-    sys.path.insert(0, str(STUDIO_ROOT))
+SRC_DIR = Path(__file__).resolve().parent.parent
+STUDIO_ROOT = SRC_DIR.parent
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
 
 from core.reaction_engine import (
     EDGE_VOICES,
@@ -81,9 +82,9 @@ class PatchWorkerThread(QThread):
         self.dnlib_path = dnlib_path
 
     def run(self):
-        patcher = STUDIO_ROOT / "unity_bridge_mod" / "patch_mateengine_dll.ps1"
+        patcher = SRC_DIR / "unity_bridge_mod" / "patch_mateengine_dll.ps1"
         if not patcher.exists():
-            patcher = STUDIO_ROOT / "oss_patcher" / "patch_mateengine_dll.ps1"
+            patcher = SRC_DIR / "oss_patcher" / "patch_mateengine_dll.ps1"
         if not patcher.exists():
             self.finished_ok.emit(False, f"Patch script missing: {patcher}")
             return

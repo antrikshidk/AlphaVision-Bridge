@@ -8,7 +8,7 @@ if (-not (Test-Path $pythonw)) {
 if (-not (Test-Path $pythonw)) {
     throw "pythonw.exe not found in .venv\Scripts or Scripts."
 }
-$launcherPy = Join-Path $studioRoot "ui\launcher.py"
+$launcherPy = Join-Path $studioRoot "src\ui\launcher.py"
 if (-not (Test-Path $launcherPy)) {
     throw "launcher.py not found at '$launcherPy'."
 }

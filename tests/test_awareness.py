@@ -1281,7 +1281,7 @@ class TestConfigSyncAndSpontaneousToggle(unittest.TestCase):
     def test_unity_toggle_patch_wiring(self):
         """AlphaSpontaneousToggle.cs and patch_mateengine_dll.ps1 contain expected UI hooks."""
         import os
-        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        base_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
         cs_path = os.path.join(base_dir, "unity_bridge_mod", "AlphaSpontaneousToggle.cs")
         ps1_path = os.path.join(base_dir, "unity_bridge_mod", "patch_mateengine_dll.ps1")
         with open(cs_path, "r", encoding="utf-8") as f:
@@ -1300,7 +1300,7 @@ class TestConfigSyncAndSpontaneousToggle(unittest.TestCase):
     def test_unity_chat_scroll_fade_wiring(self):
         """AlphaChatScrollFade.cs and patch_mateengine_dll.ps1 wire scroll-aware fade masks."""
         import os
-        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        base_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
         cs_path = os.path.join(base_dir, "unity_bridge_mod", "AlphaChatScrollFade.cs")
         ps1_path = os.path.join(base_dir, "unity_bridge_mod", "patch_mateengine_dll.ps1")
         with open(cs_path, "r", encoding="utf-8") as f:

@@ -31,9 +31,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-STUDIO_ROOT = Path(__file__).resolve().parent.parent
-if str(STUDIO_ROOT) not in sys.path:
-    sys.path.insert(0, str(STUDIO_ROOT))
+SRC_DIR = Path(__file__).resolve().parent.parent
+STUDIO_ROOT = SRC_DIR.parent
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
 
 from core.reaction_engine import (
     EDGE_VOICES,
@@ -593,12 +594,12 @@ class AlphaVisionStudioWindow(QMainWindow):
             py_exe = STUDIO_ROOT / "Scripts" / "python.exe"
         if not py_exe.exists():
             py_exe = Path(sys.executable)
-        script = STUDIO_ROOT / "AnimeVision.py"
+        script = SRC_DIR / "AnimeVision.py"
 
         self._proc = QProcess(self)
         self._proc.setWorkingDirectory(str(STUDIO_ROOT))
         env = self._proc.processEnvironment()
-        env.insert("PYTHONPATH", f"{STUDIO_ROOT};{STUDIO_ROOT / 'core'}")
+        env.insert("PYTHONPATH", f"{SRC_DIR};{STUDIO_ROOT}")
         env.insert("USER_NAME", cfg.persona.user_name)
         if cfg.gemini.api_key:
             env.insert("GEMINI_API_KEY", cfg.gemini.api_key)
