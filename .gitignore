@@ -4,6 +4,8 @@
 .env.*
 !.env.example
 config.json
+studio_config.json
+voices/
 
 # Virtual Environments
 alpha_env/

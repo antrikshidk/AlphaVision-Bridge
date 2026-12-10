@@ -22,7 +22,23 @@
 
 ## Overview
 
-**AlphaVision Bridge** turns a desktop **MateEngine VRM** companion into a live-vision, screen-aware entity synchronized with **SillyTavern**. Rather than relying on stale window-title guesses, AlphaVision streams separate sharp screen (`1600×900`), webcam (`640×480`), and active-window/cursor ROI crops directly to Google Gemini via a persistent HTTP client—driving spontaneous desktop remarks on delta events and full multimodal conversation on demand.
+**AlphaVision Bridge** turns a desktop **MateEngine VRM** companion into a live-vision, screen-aware entity synchronized with **SillyTavern** (or standalone via the built-in **PySide6 Control Deck UI**). Rather than relying on stale window-title guesses, AlphaVision streams separate sharp screen (`1600×900`), webcam (`640×480`), and active-window/cursor ROI crops to either **Google Gemini** or any **OpenAI-compatible Local VLM** (`Ollama`, `LM Studio`, `llama-server`), with **Neural TTS** (`edge-tts` / `kokoro-onnx`) and optional **RVC Voice Conversion**.
+
+### Studio Control Deck, Local VLM & Neural TTS Setup
+1. **Launch the Control Deck UI & 3-Step Setup Wizard:**
+   ```powershell
+   python ui/launcher.py
+   ```
+   - **Step 1 (Avatar & Patch):** Auto-detects `MateEngineX.exe` and applies `unity_bridge_mod/patch_mateengine_dll.ps1`.
+   - **Step 2 (Vision Brain):** Choose **Google Gemini** (with live API key verification) or **Local VLM** (`Ollama` `:11434/v1`, `LM Studio` `:1234/v1`, `llama-server` `:8080/v1` with auto-detection).
+   - **Step 3 (Neural Voice + Optional RVC):** Pick `edge` (`en-US-AriaNeural`, `en-US-AvaNeural`, `en-US-AnaNeural`, `ja-JP-NanamiNeural`) or `kokoro` (`af_heart`, `af_bella`, `af_sky`), and optionally enable Stage-2 RVC voice conversion.
+2. **Voice Models (Not Bundled):**
+   - **Kokoro ONNX:** Place `kokoro-v1.0.onnx` and `voices-v1.0.bin` in `voices/kokoro/`.
+   - **RVC Voice Skins:** Place your `.pth` + `.index` (or `.onnx`) voice models in `voices/rvc/` (ignored by git).
+3. **Console-Free Desktop Shortcut (Windows):**
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File create_desktop_shortcut.ps1
+   ```
 
 ---
 

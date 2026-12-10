@@ -6,7 +6,13 @@ from pathlib import Path
 
 # Ensure script executes in local alpha_env venv if accidentally invoked via global python
 BASE_DIR = Path(__file__).resolve().parent
-_venv_py = BASE_DIR / "Scripts" / "python.exe"
+STUDIO_ROOT = BASE_DIR
+if str(STUDIO_ROOT) not in sys.path:
+    sys.path.insert(0, str(STUDIO_ROOT))
+
+_venv_py = STUDIO_ROOT / ".venv" / "Scripts" / "python.exe"
+if not _venv_py.exists():
+    _venv_py = BASE_DIR / "Scripts" / "python.exe"
 if _venv_py.exists() and os.path.normcase(sys.executable) != os.path.normcase(str(_venv_py)):
     try:
         os.execv(str(_venv_py), [str(_venv_py)] + sys.argv)
@@ -44,7 +50,11 @@ from flask import Flask, request, jsonify, Response
 from flask_cors import CORS
 from typing import Optional, List, Dict, Any, Tuple
 from dotenv import load_dotenv
-import google.generativeai as genai
+
+# ---- AlphaVision Studio Modules ----
+from core.studio_config import STUDIO_ROOT as CONFIG_STUDIO_ROOT, DEFAULT_CONFIG_PATH, load_studio_config
+from core.vision_provider import BACKEND_PRESET_URLS, create_vision_provider
+from core.reaction_engine import ReactionEngine, create_tts_provider
 
 # ---- AlphaVision Subconscious Engine ----
 from engine.perception import (
@@ -117,35 +127,43 @@ except Exception:
     pass
 
 # ================= CONFIGURATION =================
-# Strictly load API credentials & runtime settings from .env / optional config.json
+# Load API credentials & Studio settings from studio_config.json (with .env fallback for GEMINI_API_KEY)
 ENV_PATH = BASE_DIR / ".env"
 load_dotenv(dotenv_path=str(ENV_PATH))
 
-def _load_runtime_config() -> Dict[str, Any]:
-    cfg_path = BASE_DIR / "config.json"
-    if cfg_path.exists():
-        try:
-            with open(cfg_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                if isinstance(data, dict):
-                    return data
-        except Exception:
-            pass
-    return {}
+STUDIO_CFG = load_studio_config(DEFAULT_CONFIG_PATH)
+BACKEND = (STUDIO_CFG.vision_backend or "gemini").strip().lower()
 
-_RUNTIME_CONFIG = _load_runtime_config()
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-
-if not GEMINI_API_KEY:
-    raise ValueError(
-        f"GEMINI_API_KEY missing! Copy .env.example to .env at {ENV_PATH} and set GEMINI_API_KEY."
+if BACKEND == "gemini":
+    MODEL_NAME = STUDIO_CFG.gemini.model or "gemini-3.5-flash-lite"
+    ENDPOINT_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL_NAME}:generateContent"
+    API_KEY = (STUDIO_CFG.gemini.api_key or "").strip()
+    CHAT_MAX_TOKENS = int(STUDIO_CFG.gemini.max_output_tokens or 450)
+else:
+    MODEL_NAME = STUDIO_CFG.openai_compatible.model or "qwen2.5vl:7b"
+    ENDPOINT_URL = (
+        STUDIO_CFG.openai_compatible.base_url
+        or BACKEND_PRESET_URLS.get(BACKEND, "http://localhost:11434/v1")
     )
+    API_KEY = (STUDIO_CFG.openai_compatible.api_key or "not-needed").strip()
+    CHAT_MAX_TOKENS = int(STUDIO_CFG.openai_compatible.max_tokens or 450)
 
-MODEL_NAME = os.getenv("MODEL_NAME") or str(_RUNTIME_CONFIG.get("model_name") or "gemini-3.5-flash-lite")
-USER_NAME = (os.getenv("USER_NAME") or str(_RUNTIME_CONFIG.get("user_name") or "User")).strip() or "User"
-MATEENGINE_PORT = int(os.getenv("MATEENGINE_PORT") or _RUNTIME_CONFIG.get("mateengine_port") or 8787)
-SILLYTAVERN_PORT = int(os.getenv("SILLYTAVERN_PORT") or _RUNTIME_CONFIG.get("sillytavern_port") or 8000)
-FLASK_PORT = int(os.getenv("FLASK_PORT") or _RUNTIME_CONFIG.get("flask_port") or 5001)
+SCREEN_ENABLED = bool(STUDIO_CFG.vision.screen_enabled)
+WEBCAM_ENABLED = bool(STUDIO_CFG.vision.webcam_enabled)
+ROI_CROP_ENABLED = bool(STUDIO_CFG.vision.roi_crop_enabled)
+SPONTANEOUS_ENABLED = bool(STUDIO_CFG.vision.spontaneous_enabled)
+DELTA_SENSITIVITY = float(STUDIO_CFG.vision.delta_sensitivity)
+
+TTS_ENGINE = (STUDIO_CFG.tts.provider or "sapi").strip().lower()
+TTS_VOICE = (STUDIO_CFG.tts.voice or "af_heart").strip()
+TTS_LIPSYNC = bool(STUDIO_CFG.tts.lipsync_enabled)
+
+PERSONA_PRESET = (STUDIO_CFG.persona.preset or "Playful Companion").strip() or "Playful Companion"
+USER_NAME = (STUDIO_CFG.persona.user_name or os.getenv("USER_NAME") or "User").strip() or "User"
+
+MATEENGINE_PORT = int(STUDIO_CFG.ports.mateengine_port or os.getenv("MATEENGINE_PORT") or 8787)
+SILLYTAVERN_PORT = int(STUDIO_CFG.ports.sillytavern_port or os.getenv("SILLYTAVERN_PORT") or 8000)
+FLASK_PORT = int(STUDIO_CFG.ports.flask_port or os.getenv("FLASK_PORT") or 5001)
 
 RANDOM_MSG_MIN_INTERVAL = int(os.getenv("RANDOM_MSG_MIN_INTERVAL", 180))
 RANDOM_MSG_MAX_INTERVAL = int(os.getenv("RANDOM_MSG_MAX_INTERVAL", 360))
@@ -155,123 +173,52 @@ MAX_SLIDING_HISTORY = int(os.getenv("MAX_SLIDING_HISTORY", 6))
 pyautogui.FAILSAFE = True
 pyautogui.PAUSE = 0.15
 
-class _FastGeminiResponse:
-    """Lightweight duck-typed response object matching genai.GenerateContentResponse.text."""
-    def __init__(self, text: str):
-        self.text = text
+
+def log_startup_config():
+    """Logs loaded Studio configuration clearly at startup."""
+    key_status = "configured" if API_KEY else "BLANK"
+    app_logger.info(
+        "[STARTUP CONFIG] file=%s | backend=%s | model=%s | endpoint=%s | api_key=%s",
+        DEFAULT_CONFIG_PATH, BACKEND, MODEL_NAME, ENDPOINT_URL, key_status,
+    )
+    app_logger.info(
+        "[STARTUP CONFIG] perception(screen=%s, webcam=%s, roi_crop=%s, spontaneous=%s, delta_sensitivity=%.3f)",
+        SCREEN_ENABLED, WEBCAM_ENABLED, ROI_CROP_ENABLED, SPONTANEOUS_ENABLED, DELTA_SENSITIVITY,
+    )
+    app_logger.info(
+        "[STARTUP CONFIG] tts(engine=%s, voice=%s, lipsync=%s) | persona='%s' | user='%s' | ports(flask=%d, mateengine=%d, sillytavern=%d)",
+        TTS_ENGINE, TTS_VOICE, TTS_LIPSYNC, PERSONA_PRESET, USER_NAME, FLASK_PORT, MATEENGINE_PORT, SILLYTAVERN_PORT,
+    )
 
 
-class FastGeminiClient:
-    """
-    Persistent keep-alive HTTP client for Gemini v1beta REST generateContent.
-    Reuses pooled TLS sockets, avoids per-turn GenerativeModel instantiation,
-    caps output tokens, disables/minimizes thinking overhead (thinkingLevel=MINIMAL
-    for Gemini 3.5+ / thinkingBudget=0 for legacy), and logs HTTP 4xx/5xx error bodies.
-    """
-    def __init__(self, api_key: str, model_name: str, default_max_tokens: int = 75, timeout: Any = (5.0, 25.0)):
-        self.api_key = api_key
-        self.model_name = model_name.replace("models/", "")
-        self.default_max_tokens = default_max_tokens
-        self.timeout = timeout
-        self.endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model_name}:generateContent"
-        self._is_gemini_35_plus = bool(re.search(r"gemini-(?:3\.[5-9]|[4-9]\.)", self.model_name, re.IGNORECASE))
-        self._supports_thinking_config = True
-        self._session = requests.Session()
-        adapter = HTTPAdapter(pool_connections=12, pool_maxsize=12)
-        self._session.mount("https://", adapter)
-        self._session.mount("http://", adapter)
-
-    @staticmethod
-    def _to_rest_parts(contents: Any) -> List[Dict[str, Any]]:
-        items = contents if isinstance(contents, (list, tuple)) else [contents]
-        parts: List[Dict[str, Any]] = []
-        for item in items:
-            if isinstance(item, str):
-                if item:
-                    parts.append({"text": item})
-            elif isinstance(item, dict) and "data" in item:
-                raw = item["data"]
-                if isinstance(raw, (bytes, bytearray)):
-                    b64 = base64.b64encode(bytes(raw)).decode("ascii")
-                elif isinstance(raw, str):
-                    b64 = raw
-                else:
-                    continue
-                parts.append({
-                    "inlineData": {
-                        "mimeType": item.get("mime_type", "image/jpeg"),
-                        "data": b64,
-                    }
-                })
-            elif hasattr(item, "save"):
-                buf = io.BytesIO()
-                img_to_save = item.convert("RGB") if getattr(item, "mode", "RGB") != "RGB" else item
-                img_to_save.save(buf, format="JPEG", quality=85)
-                parts.append({
-                    "inlineData": {
-                        "mimeType": "image/jpeg",
-                        "data": base64.b64encode(buf.getvalue()).decode("ascii"),
-                    }
-                })
-        return parts
-
-    def generate_content(
-        self,
-        contents: Any,
-        generation_config: Optional[Dict[str, Any]] = None,
-        system_instruction: Optional[str] = None,
-        disable_thinking: bool = True,
-    ) -> _FastGeminiResponse:
-        cfg = generation_config or {}
-        max_tokens = int(cfg.get("max_output_tokens", self.default_max_tokens))
-
-        gen_cfg: Dict[str, Any] = {
-            "maxOutputTokens": max_tokens,
-        }
-        if not self._is_gemini_35_plus:
-            gen_cfg["temperature"] = float(cfg.get("temperature", 0.7))
-
-        if disable_thinking and self._supports_thinking_config:
-            if self._is_gemini_35_plus:
-                gen_cfg["thinkingConfig"] = {"thinkingLevel": "MINIMAL"}
-            else:
-                gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
-
-        payload: Dict[str, Any] = {
-            "contents": [{"role": "user", "parts": self._to_rest_parts(contents)}],
-            "generationConfig": gen_cfg,
-        }
-        if system_instruction:
-            payload["systemInstruction"] = {"parts": [{"text": system_instruction}]}
-
-        headers = {
-            "Content-Type": "application/json",
-            "x-goog-api-key": self.api_key,
-        }
-
-        resp = self._session.post(self.endpoint, json=payload, headers=headers, timeout=self.timeout)
-        if resp.status_code == 400 and "thinking" in resp.text.lower() and "thinkingConfig" in gen_cfg:
-            app_logger.warning(f"[GEMINI API 400] Retrying without thinkingConfig: {resp.text}")
-            self._supports_thinking_config = False
-            gen_cfg.pop("thinkingConfig", None)
-            resp = self._session.post(self.endpoint, json=payload, headers=headers, timeout=self.timeout)
-
-        if resp.status_code >= 400:
-            app_logger.error(f"[GEMINI API {resp.status_code}] Error body: {resp.text}")
-
-        resp.raise_for_status()
-        body = resp.json()
-        text = ""
-        candidates = body.get("candidates") or []
-        if candidates:
-            res_parts = candidates[0].get("content", {}).get("parts") or []
-            text = "".join(p.get("text", "") for p in res_parts if isinstance(p, dict)).strip()
-        return _FastGeminiResponse(text)
+def validate_startup_config() -> bool:
+    """Validates required credentials and logs an actionable error if Gemini API key is blank."""
+    if BACKEND == "gemini" and not API_KEY:
+        msg = (
+            f"[STARTUP ERROR] vision_backend is 'gemini' in {DEFAULT_CONFIG_PATH}, "
+            f"but gemini.api_key is blank (and GEMINI_API_KEY env var is not set).\n"
+            f"  -> Fix option 1: Add your Gemini API key to 'gemini.api_key' in {DEFAULT_CONFIG_PATH} (or set GEMINI_API_KEY in {ENV_PATH}).\n"
+            f"  -> Fix option 2: Set 'vision_backend' to 'ollama', 'lmstudio', 'llama_server', or 'openai_compatible' for a local model."
+        )
+        app_logger.error(msg)
+        if sys.__stdout__ is None and sys.__stderr__ is not None:
+            try:
+                sys.__stderr__.write(msg + "\n")
+                sys.__stderr__.flush()
+            except Exception:
+                pass
+        return False
+    return True
 
 
-genai.configure(api_key=GEMINI_API_KEY, transport=os.getenv("GEMINI_TRANSPORT", "rest"))
-model = FastGeminiClient(GEMINI_API_KEY, MODEL_NAME, default_max_tokens=450)
-brain_fast_model = FastGeminiClient(GEMINI_API_KEY, MODEL_NAME, default_max_tokens=45)
+model = create_vision_provider(STUDIO_CFG, default_max_tokens=CHAT_MAX_TOKENS)
+brain_fast_model = create_vision_provider(STUDIO_CFG, default_max_tokens=45)
+tts_provider = create_tts_provider(STUDIO_CFG)
+reaction_engine = ReactionEngine(
+    mateengine_port=MATEENGINE_PORT,
+    tts_provider=tts_provider,
+    lipsync_enabled=TTS_LIPSYNC,
+)
 
 app = Flask(__name__)
 CORS(app)
@@ -469,15 +416,20 @@ def live_sensor_and_cache_worker():
                         cam_frame = _awareness_perception.get_latest_frame()
                         active_win = _awareness_perception._get_active_window()
                         blob_dict = _awareness_perception.capture_separate_blobs(
-                            screen_bgr=screen_bgr,
-                            cam_bgr=cam_frame,
+                            screen_bgr=screen_bgr if SCREEN_ENABLED else None,
+                            cam_bgr=cam_frame if WEBCAM_ENABLED else None,
                             screen_max_width=1600,
                             screen_quality=85,
                             cam_width=640,
                             cam_quality=85,
-                            include_roi="auto",
+                            include_roi="auto" if (SCREEN_ENABLED and ROI_CROP_ENABLED) else False,
                             activity_tag=tag_window(active_win),
                         )
+                        if not SCREEN_ENABLED:
+                            blob_dict["screen_blob"] = None
+                            blob_dict["focus_crop_blob"] = None
+                        if not WEBCAM_ENABLED:
+                            blob_dict["cam_blob"] = None
                     else:
                         blob_dict = {"screen_blob": None, "cam_blob": None, "focus_crop_blob": None}
 
@@ -519,9 +471,14 @@ def get_live_visual_dict(force_fresh: bool = False, include_roi: Any = "auto") -
                 screen_quality=85,
                 cam_width=640,
                 cam_quality=85,
-                include_roi=include_roi,
+                include_roi=include_roi if (SCREEN_ENABLED and ROI_CROP_ENABLED) else False,
                 activity_tag=tag_window(active_win),
             )
+            if not SCREEN_ENABLED:
+                blob_dict["screen_blob"] = None
+                blob_dict["focus_crop_blob"] = None
+            if not WEBCAM_ENABLED:
+                blob_dict["cam_blob"] = None
             if any(blob_dict.values()):
                 with visual_cache_lock:
                     cached_visual_dict.update(blob_dict)
@@ -659,7 +616,7 @@ def _save_persisted_spontaneous_enabled(enabled: bool):
 
 
 # Spontaneous pokes runtime config (synced from SillyTavern :8000 and MateEngine UI :8787 -> :5001)
-_spontaneous_pokes_enabled: bool = _load_persisted_spontaneous_enabled()
+_spontaneous_pokes_enabled: bool = SPONTANEOUS_ENABLED and _load_persisted_spontaneous_enabled()
 _in_chat_poke_enabled: bool = False
 _desktop_bubbles_enabled: bool = False
 _config_lock = threading.Lock()
@@ -978,12 +935,13 @@ def universal_chat_bridge(path=""):
 
         # 2. Ephemeral System Instruction & Always-On Multimodal Chat Prompt
         system_instruction_lines = [
-            f"You are Alpha, a sharp-eyed, playful desktop anime companion with live vision and desktop control sitting on {USER_NAME}'s screen.",
+            f"You are Alpha ({PERSONA_PRESET}), a sharp-eyed, playful desktop anime companion with live vision and desktop control sitting on {USER_NAME}'s screen.",
             f"You have {USER_NAME}'s live SCREEN image, live WEBCAM image, and optional high-res zoom crop attached to this conversation turn.",
             "CRITICAL INSTRUCTIONS FOR CHAT INPUT ROUTING:",
             f"1. Respond directly, conversationally, and naturally to {USER_NAME}'s typed message.",
             "2. Ground visual references strictly in what is visible in the attached screen/webcam pixels—use them naturally whenever helpful, without hijacking their topic.",
             f"3. Keep casual banter to 1-2 short, punchy sentences, OR give a complete, clear step-by-step solution when {USER_NAME} asks a math/code/homework question on screen.",
+            "4. Optionally prefix your reply with one expression tag from [[EXPR: happy]], [[EXPR: smug]], [[EXPR: annoyed]], [[EXPR: blush]], [[EXPR: shocked]], or [[EXPR: neutral]].",
             "DESKTOP ACTIONS (only use when explicitly asked to control PC/media):",
             "- [[ACTION: media, playpause]] / [[ACTION: media, next]] / [[ACTION: media, prev]]",
             "- [[ACTION: media, volup]] / [[ACTION: media, voldown]]",
@@ -1011,26 +969,49 @@ def universal_chat_bridge(path=""):
         gemini_payload = visuals + [user_content_str] if visuals else [user_content_str]
 
         answer = None
-        try:
-            response = model.generate_content(
-                gemini_payload,
-                system_instruction=system_instruction_str,
-                generation_config={"temperature": 0.7, "max_output_tokens": 450},
-            )
-            if response and hasattr(response, "text") and response.text:
-                answer = process_actions_and_clean_text(response.text.strip())
-        except Exception as e:
-            app_logger.warning(f"[CHAT LLM WARN] System instruction call failed, falling back: {e}")
+        # Optional SillyTavern (:8000) forwarding with automatic VisionProvider fallback when offline
+        if bool(data.get("forward_sillytavern")) or os.getenv("FORWARD_SILLYTAVERN", "").lower() in ("1", "true", "yes"):
+            st_url = f"http://127.0.0.1:{SILLYTAVERN_PORT}/v1/chat/completions"
             try:
-                fallback_payload = visuals + [f"{system_instruction_str}\n\n{user_content_str}"] if visuals else [f"{system_instruction_str}\n\n{user_content_str}"]
+                st_resp = requests.post(
+                    st_url,
+                    json={"model": req_model, "messages": [{"role": "user", "content": user_msg}], "stream": False},
+                    timeout=(2.0, 15.0),
+                )
+                if st_resp.status_code < 400:
+                    st_json = st_resp.json()
+                    st_choices = st_json.get("choices") or []
+                    if st_choices:
+                        st_text = str(st_choices[0].get("message", {}).get("content", "")).strip()
+                        if st_text:
+                            answer = process_actions_and_clean_text(st_text)
+            except requests.exceptions.RequestException as st_err:
+                app_logger.warning(
+                    f"[CHAT FALLBACK] SillyTavern (:{SILLYTAVERN_PORT}) unreachable ({st_err}); "
+                    f"falling back directly to VisionProvider ({BACKEND}/{MODEL_NAME})."
+                )
+
+        if not answer:
+            try:
                 response = model.generate_content(
-                    fallback_payload,
-                    generation_config={"temperature": 0.7, "max_output_tokens": 450},
+                    gemini_payload,
+                    system_instruction=system_instruction_str,
+                    generation_config={"temperature": 0.7, "max_output_tokens": CHAT_MAX_TOKENS},
                 )
                 if response and hasattr(response, "text") and response.text:
                     answer = process_actions_and_clean_text(response.text.strip())
-            except Exception as e2:
-                app_logger.warning(f"[CHAT LLM WARN] Generation fallback error: {e2}")
+            except Exception as e:
+                app_logger.warning(f"[CHAT LLM WARN] System instruction call failed, falling back: {e}")
+                try:
+                    fallback_payload = visuals + [f"{system_instruction_str}\n\n{user_content_str}"] if visuals else [f"{system_instruction_str}\n\n{user_content_str}"]
+                    response = model.generate_content(
+                        fallback_payload,
+                        generation_config={"temperature": 0.7, "max_output_tokens": CHAT_MAX_TOKENS},
+                    )
+                    if response and hasattr(response, "text") and response.text:
+                        answer = process_actions_and_clean_text(response.text.strip())
+                except Exception as e2:
+                    app_logger.warning(f"[CHAT LLM WARN] Generation fallback error: {e2}")
 
         if not answer:
             answer = "I'm right here with you! Had a momentary connection hiccup, but I'm listening."
@@ -1042,7 +1023,13 @@ def universal_chat_bridge(path=""):
             if candidates:
                 answer = candidates[0]
 
-        record_memory("assistant", answer)
+        # Route through ReactionEngine: fires [[EXPR: <tag>]] to :8787 and speaks clean text via configured TTS
+        reaction_result = reaction_engine.process_reply(answer, speak=True)
+        answer = (reaction_result.clean_text or "").strip()
+        reply_emotion = reaction_result.expressions[-1] if reaction_result.expressions else "joy"
+
+        if answer:
+            record_memory("assistant", answer)
 
         final_delivery = answer
 
@@ -1060,8 +1047,8 @@ def universal_chat_bridge(path=""):
                 args=(to_dispatch_now,),
                 kwargs={
                     "character_name": "Alpha",
-                    "emotion": "joy",
-                    "trigger_lipsync": True,
+                    "emotion": reply_emotion,
+                    "trigger_lipsync": (TTS_ENGINE == "none"),
                     "show_bubble": True,
                     "force": True,
                     "spontaneous": False
@@ -1152,20 +1139,27 @@ def _launch_subconscious_engine():
     _awareness_dispatcher = Dispatcher(
         mateengine_port=MATEENGINE_PORT,
         shared_thought_queue=spontaneous_thought_queue,
+        trigger_lipsync=(TTS_ENGINE == "none"),
     )
 
     _awareness_brain = BrainEngine(
         snapshot_queue=perc_q,
         remark_callback=_awareness_dispatcher.push,
         gemini_model=brain_fast_model,
-        visual_fetcher=lambda include_roi=True: get_live_visual_dict(force_fresh=True, include_roi=include_roi),
-        require_vision=True,
+        visual_fetcher=lambda include_roi=True: get_live_visual_dict(
+            force_fresh=True,
+            include_roi=include_roi if ROI_CROP_ENABLED else False,
+        ),
+        require_vision=bool(SCREEN_ENABLED or WEBCAM_ENABLED),
         user_name=USER_NAME,
+        persona_preset=PERSONA_PRESET,
+        delta_sensitivity=DELTA_SENSITIVITY,
+        reaction_engine=reaction_engine,
     )
 
     # Dedicated PerceptionEngine with built-in non-blocking CameraWorker (2.0s init timeout)
     _awareness_perception = PerceptionEngine(
-        camera_index=0,
+        camera_index=0 if WEBCAM_ENABLED else -1,
         snapshot_queue=perc_q,
     )
 
@@ -1252,11 +1246,17 @@ def _graceful_shutdown(signum, frame):
         _awareness_perception.stop()
     if _awareness_brain:
         _awareness_brain.stop()
+    if reaction_engine:
+        reaction_engine.stop()
     print("[SYSTEM] Graceful shutdown complete.")
     raise SystemExit(0)
 
 
 if __name__ == '__main__':
+    log_startup_config()
+    if not validate_startup_config():
+        sys.exit(1)
+
     # Register graceful shutdown handlers
     signal.signal(signal.SIGINT,  _graceful_shutdown)
     signal.signal(signal.SIGTERM, _graceful_shutdown)

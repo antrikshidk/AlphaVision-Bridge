@@ -114,11 +114,13 @@ class Dispatcher:
         shared_thought_queue: Optional[queue.Queue] = None,
         min_interval_sec: float = 15.0,
         dedup_window_sec: float = 120.0,
+        trigger_lipsync: bool = True,
     ):
         self._port              = mateengine_port
         self._ext_q             = shared_thought_queue    # AnimeVision.py's queue object
         self._min_interval_sec  = min_interval_sec
         self._dedup_window_sec  = dedup_window_sec
+        self._trigger_lipsync   = bool(trigger_lipsync)
         self._lock              = threading.Lock()
         self._last_push: float  = 0.0
         self._last_dispatched_thought: Optional[tuple[str, float]] = None
@@ -237,7 +239,7 @@ class Dispatcher:
             "characterName":   _CHARACTER_NAME,
             "sender":          _CHARACTER_NAME,
             "emotion":         emotion,
-            "triggerLipSync":  True,
+            "triggerLipSync":  self._trigger_lipsync,
             "showBubble":      True,
             "is_bubble":       True,
             "add_to_chat":     True,
