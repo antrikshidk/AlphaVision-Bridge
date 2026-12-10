@@ -13,6 +13,18 @@ echo ============================================================
 echo   AlphaVision-Bridge // 1-Click Windows Installer
 echo ============================================================
 
+if exist "%PY_EXE%" (
+    if exist "%ROOT%\studio_config.json" (
+        echo [READY] AlphaVision is already installed. Launching Control Deck...
+        if exist "%PY_DIR%\pythonw.exe" (
+            start "" "%PY_DIR%\pythonw.exe" "%ROOT%\run.py"
+        ) else (
+            start "" "%PY_EXE%" "%ROOT%\run.py"
+        )
+        exit /b 0
+    )
+)
+
 if not exist "%PY_EXE%" (
     echo [1/4] Downloading embedded Python 3.11.9...
     if not exist "%ROOT%\.runtime" mkdir "%ROOT%\.runtime"

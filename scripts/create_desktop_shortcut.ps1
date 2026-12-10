@@ -1,6 +1,6 @@
 $ErrorActionPreference = "Stop"
 
-$studioRoot = $PSScriptRoot
+$studioRoot = Split-Path -Parent $PSScriptRoot
 $pythonw = Join-Path $studioRoot ".venv\Scripts\pythonw.exe"
 if (-not (Test-Path $pythonw)) {
     $pythonw = Join-Path $studioRoot "Scripts\pythonw.exe"

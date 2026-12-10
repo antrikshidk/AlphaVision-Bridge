@@ -34,4 +34,6 @@ jobs:
           pip install -r requirements.txt
 
       - name: Run test suite
-        run: python test_awareness.py -v
+        env:
+          PYTHONPATH: .
+        run: python tests/test_awareness.py -v
