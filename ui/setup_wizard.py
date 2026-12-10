@@ -9,6 +9,7 @@ import requests
 from PySide6.QtCore import QThread, Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -330,9 +331,12 @@ class SetupWizardDialog(QDialog):
 
         self.test_voice_btn = QPushButton("Test Voice")
         self.test_voice_btn.clicked.connect(self._on_test_voice)
+        self.hw_status = QLabel(self._detect_hardware_summary())
+        self.hw_status.setStyleSheet("color: #00f0ff; font-family: Consolas; font-size: 12px;")
         self.voice_status = QLabel("Click 'Test Voice' to preview your neural voice live.")
         self.voice_status.setStyleSheet("color: #94a3b8;")
 
+        f3.addRow("Hardware Check:", self.hw_status)
         f3.addRow("Base TTS Engine:", self.tts_combo)
         f3.addRow("Voice Preset:", self.voice_combo)
         f3.addRow(self.chk_rvc)
@@ -538,6 +542,28 @@ class SetupWizardDialog(QDialog):
         if mark_complete:
             c.setup_complete = True
         return c
+
+    @staticmethod
+    def _detect_hardware_summary() -> str:
+        cam_str = "Camera: Not detected"
+        try:
+            import cv2  # type: ignore
+            cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
+            if cap is not None and cap.isOpened():
+                cam_str = "Camera: Index 0 Ready"
+            if cap is not None:
+                cap.release()
+        except Exception:
+            pass
+        mon_str = "Monitor: Primary"
+        try:
+            scr = QApplication.primaryScreen()
+            if scr is not None:
+                sz = scr.size()
+                mon_str = f"Monitor: {sz.width()}x{sz.height()}"
+        except Exception:
+            pass
+        return f"{cam_str}  |  {mon_str}"
 
     def _on_test_voice(self):
         cfg = self._collect_config(mark_complete=False)

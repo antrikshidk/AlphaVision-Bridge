@@ -7,7 +7,8 @@ config.json
 studio_config.json
 voices/
 
-# Virtual Environments
+# Virtual Environments & Embedded Runtime
+.runtime/
 alpha_env/
 env/
 venv/
