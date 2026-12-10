@@ -973,7 +973,10 @@ class TestVisionGatingAndBubbleDismissal(unittest.TestCase):
     def test_extension_index_js_show_bubble_and_spontaneous_routing(self):
         """Extension index.js must enforce showBubble=true and spontaneous=false on direct chat responses."""
         import os
-        ext_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "extensions", "Extension-MateEngine", "index.js")
+        ext_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "src", "extensions", "Extension-MateEngine", "index.js",
+        )
         with open(ext_path, "r", encoding="utf-8") as f:
             js_content = f.read()
         self.assertIn("inChatPokeEnabled: true", js_content)
@@ -1540,7 +1543,10 @@ class TestSharpVisionDeltaAndLatency(unittest.TestCase):
         for i in range(1, 6):
             self.assertIn(f"Old remark number {i}", prompt_str)
 
-        plugin_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "extensions", "mateengine-chat-plugin", "index.js")
+        plugin_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "src", "extensions", "mateengine-chat-plugin", "index.js",
+        )
         with open(plugin_path, "r", encoding="utf-8") as f:
             plugin_js = f.read()
         self.assertIn("/v1/chat/completions", plugin_js)

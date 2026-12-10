@@ -213,6 +213,72 @@ def validate_startup_config() -> bool:
     return True
 
 
+class _FastGeminiResponse:
+    """Lightweight duck-typed response object for legacy FastGeminiClient callers."""
+    def __init__(self, text: str):
+        self.text = text
+
+
+class FastGeminiClient:
+    """Backward-compatible REST Gemini client wrapper for legacy callers and offline tests."""
+
+    def __init__(self, api_key: str, model_name: str, default_max_tokens: int = 75, timeout: Any = (5.0, 25.0)):
+        self.api_key = api_key
+        self.model_name = model_name.replace("models/", "")
+        self.default_max_tokens = default_max_tokens
+        self.timeout = timeout
+        self.endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model_name}:generateContent"
+        self._is_gemini_35_plus = bool(re.search(r"gemini-(?:3\.[5-9]|[4-9]\.)", self.model_name, re.IGNORECASE))
+        self._supports_thinking_config = True
+        self._session = requests.Session()
+        adapter = HTTPAdapter(pool_connections=4, pool_maxsize=8)
+        self._session.mount("https://", adapter)
+
+    @staticmethod
+    def _to_rest_parts(contents: Any) -> List[Dict[str, Any]]:
+        items = contents if isinstance(contents, (list, tuple)) else [contents]
+        parts: List[Dict[str, Any]] = []
+        for item in items:
+            if isinstance(item, str) and item:
+                parts.append({"text": item})
+            elif isinstance(item, dict) and "data" in item:
+                raw = item["data"]
+                b64 = base64.b64encode(bytes(raw)).decode("ascii") if isinstance(raw, (bytes, bytearray)) else str(raw)
+                parts.append({"inlineData": {"mimeType": item.get("mime_type", "image/jpeg"), "data": b64}})
+        return parts
+
+    def generate_content(
+        self,
+        contents: Any,
+        generation_config: Optional[Dict[str, Any]] = None,
+        system_instruction: Optional[str] = None,
+        disable_thinking: bool = True,
+    ) -> _FastGeminiResponse:
+        cfg = generation_config or {}
+        gen_cfg: Dict[str, Any] = {"maxOutputTokens": int(cfg.get("max_output_tokens", self.default_max_tokens))}
+        if not self._is_gemini_35_plus:
+            gen_cfg["temperature"] = float(cfg.get("temperature", 0.7))
+        if disable_thinking and self._supports_thinking_config:
+            gen_cfg["thinkingConfig"] = {"thinkingLevel": "MINIMAL"} if self._is_gemini_35_plus else {"thinkingBudget": 0}
+        payload: Dict[str, Any] = {
+            "contents": [{"role": "user", "parts": self._to_rest_parts(contents)}],
+            "generationConfig": gen_cfg,
+        }
+        if system_instruction:
+            payload["systemInstruction"] = {"parts": [{"text": system_instruction}]}
+        headers = {"Content-Type": "application/json", "x-goog-api-key": self.api_key}
+        resp = self._session.post(self.endpoint, json=payload, headers=headers, timeout=self.timeout)
+        if resp.status_code >= 400:
+            app_logger.error(f"[GEMINI API {resp.status_code}] Error body: {resp.text}")
+        resp.raise_for_status()
+        candidates = resp.json().get("candidates") or []
+        text = ""
+        if candidates:
+            res_parts = candidates[0].get("content", {}).get("parts") or []
+            text = "".join(p.get("text", "") for p in res_parts if isinstance(p, dict)).strip()
+        return _FastGeminiResponse(text)
+
+
 model = create_vision_provider(STUDIO_CFG, default_max_tokens=CHAT_MAX_TOKENS)
 brain_fast_model = create_vision_provider(STUDIO_CFG, default_max_tokens=45)
 tts_provider = create_tts_provider(STUDIO_CFG)
