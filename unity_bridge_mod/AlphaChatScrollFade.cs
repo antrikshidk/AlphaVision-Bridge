@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.Events;
@@ -9,9 +8,6 @@ using LLMUnitySamples;
 public class AlphaChatScrollFade : MonoBehaviour
 {
     private const float ScrollThresholdPx = 4f;
-    private const float TopFadeFrac = 0.14f;
-    private const float BottomFadeFrac = 0.12f;
-
     private const string PropBottomStart = "_FadeBottomStart";
     private const string PropBottomEnd = "_FadeBottomEnd";
     private const string PropTopStart = "_FadeTopStart";
@@ -28,17 +24,12 @@ public class AlphaChatScrollFade : MonoBehaviour
     private float[] origBottomStart;
     private float[] origBottomEnd;
 
-    private readonly Vector3[] vpWorldCorners = new Vector3[4];
     private readonly Vector3[] bubbleWorldCorners = new Vector3[4];
 
     private bool listenerAttached;
     private bool hasAppliedState;
     private bool lastShowTopFade;
     private bool lastShowBottomFade;
-    private float lastTopStart;
-    private float lastTopEnd;
-    private float lastBotStart;
-    private float lastBotEnd;
 
     public static void Attach(ChatBot bot)
     {
@@ -53,7 +44,7 @@ public class AlphaChatScrollFade : MonoBehaviour
             }
             AlphaChatScrollFade ctrl = bot.gameObject.AddComponent<AlphaChatScrollFade>();
             ctrl.Bind(bot);
-            Debug.Log("[AlphaChatScrollFade] Attached scroll-position-aware fade & clip controller to ChatBot.");
+            Debug.Log("[AlphaChatScrollFade] Attached scroll-position-aware fade controller to ChatBot.");
         }
         catch (Exception ex)
         {
@@ -102,6 +93,7 @@ public class AlphaChatScrollFade : MonoBehaviour
                 }
                 else
                 {
+                    // Fallback to MateEngine serialized defaults (text vs bubble)
                     origTopStart[i] = i >= 2 ? 0.65f : 0.70f;
                     origTopEnd[i] = i >= 2 ? 0.70f : 0.75f;
                 }
@@ -192,18 +184,8 @@ public class AlphaChatScrollFade : MonoBehaviour
             scrollRect.onValueChanged.RemoveListener(new UnityAction<Vector2>(OnScrollChanged));
             listenerAttached = false;
         }
-        if (mats != null)
-        {
-            for (int i = 0; i < mats.Length; i++)
-            {
-                Material m = mats[i];
-                if (m == null) continue;
-                if (m.HasProperty(PropBottomStart)) m.SetFloat(PropBottomStart, origBottomStart[i]);
-                if (m.HasProperty(PropBottomEnd)) m.SetFloat(PropBottomEnd, origBottomEnd[i]);
-                if (m.HasProperty(PropTopStart)) m.SetFloat(PropTopStart, origTopStart[i]);
-                if (m.HasProperty(PropTopEnd)) m.SetFloat(PropTopEnd, origTopEnd[i]);
-            }
-        }
+        // Restore defaults on teardown
+        ApplyFadeMasks(true, true, true);
     }
 
     private void OnScrollChanged(Vector2 pos)
@@ -236,47 +218,13 @@ public class AlphaChatScrollFade : MonoBehaviour
             }
         }
 
-        float vpTopFromTop01 = 0.06f;
-        float vpBotFromTop01 = 0.755f;
-        bool hasViewportBounds = false;
-
-        if (viewportRect != null)
-        {
-            viewportRect.GetWorldCorners(vpWorldCorners);
-            Canvas rootCanvas = viewportRect.GetComponentInParent<Canvas>();
-            Camera uiCam = (rootCanvas != null && rootCanvas.renderMode != RenderMode.ScreenSpaceOverlay) ? rootCanvas.worldCamera : null;
-            Vector2 spBot = RectTransformUtility.WorldToScreenPoint(uiCam, vpWorldCorners[0]);
-            Vector2 spTop = RectTransformUtility.WorldToScreenPoint(uiCam, vpWorldCorners[2]);
-            float sh = Mathf.Max(1f, (float)Screen.height);
-            vpTopFromTop01 = Mathf.Clamp01(1f - (spTop.y / sh));
-            vpBotFromTop01 = Mathf.Clamp01(1f - (spBot.y / sh));
-            hasViewportBounds = vpWorldCorners[2].y > vpWorldCorners[0].y;
-        }
-
-        ApplyShaderFadeMasks(showTopFade, showBottomFade, vpTopFromTop01, vpBotFromTop01, force);
-
-        if (hasViewportBounds)
-        {
-            ClipAndFadeBubbles(showTopFade, showBottomFade);
-        }
+        ApplyFadeMasks(showTopFade, showBottomFade, force);
+        SyncTextAlpha(showTopFade, showBottomFade);
     }
 
-    private void ApplyShaderFadeMasks(bool showTopFade, bool showBottomFade, float vpTopFromTop01, float vpBotFromTop01, bool force)
+    private void ApplyFadeMasks(bool showTopFade, bool showBottomFade, bool force)
     {
-        float vpSpan01 = Mathf.Max(0.10f, vpBotFromTop01 - vpTopFromTop01);
-        float topStart = showTopFade ? Mathf.Clamp01(vpTopFromTop01 + 0.005f) : 0f;
-        float topEnd = showTopFade ? Mathf.Clamp01(vpTopFromTop01 + vpSpan01 * TopFadeFrac) : 0f;
-
-        float botStart = showBottomFade ? Mathf.Clamp01(vpBotFromTop01 - vpSpan01 * BottomFadeFrac) : 1f;
-        float botEnd = showBottomFade ? Mathf.Clamp01(vpBotFromTop01 - 0.005f) : 1f;
-
-        if (!force && hasAppliedState &&
-            showTopFade == lastShowTopFade &&
-            showBottomFade == lastShowBottomFade &&
-            Mathf.Abs(topStart - lastTopStart) < 0.002f &&
-            Mathf.Abs(topEnd - lastTopEnd) < 0.002f &&
-            Mathf.Abs(botStart - lastBotStart) < 0.002f &&
-            Mathf.Abs(botEnd - lastBotEnd) < 0.002f)
+        if (!force && hasAppliedState && showTopFade == lastShowTopFade && showBottomFade == lastShowBottomFade)
         {
             return;
         }
@@ -288,41 +236,66 @@ public class AlphaChatScrollFade : MonoBehaviour
             Material m = mats[i];
             if (m == null) continue;
 
-            // MateEngine's ScreenSpaceCamera + PostProcess D3D11 setup uses screenY 0 (top) -> 1 (bottom):
-            // _FadeBottom* controls the TOP fade edge, _FadeTop* controls the BOTTOM fade edge.
+            // NOTE: On MateEngine's ScreenSpaceCamera + PostProcessLayer D3D11 setup,
+            // shader screenY runs 0 (top) -> 1 (bottom):
+            //   - _FadeBottomStart/_FadeBottomEnd (0.01..0.322) controls the TOP fade
+            //   - _FadeTopStart/_FadeTopEnd (0.65..0.75) controls the BOTTOM fade
             if (m.HasProperty(PropBottomStart) && m.HasProperty(PropBottomEnd))
             {
-                m.SetFloat(PropBottomStart, topStart);
-                m.SetFloat(PropBottomEnd, topEnd);
+                if (showTopFade)
+                {
+                    m.SetFloat(PropBottomStart, origBottomStart[i]);
+                    m.SetFloat(PropBottomEnd, origBottomEnd[i]);
+                }
+                else
+                {
+                    // Setting Start >= End disables fade in pixel shader (lt check fails -> 100% opaque)
+                    m.SetFloat(PropBottomStart, 0f);
+                    m.SetFloat(PropBottomEnd, 0f);
+                }
             }
 
             if (m.HasProperty(PropTopStart) && m.HasProperty(PropTopEnd))
             {
-                m.SetFloat(PropTopStart, botStart);
-                m.SetFloat(PropTopEnd, botEnd);
+                if (showBottomFade)
+                {
+                    m.SetFloat(PropTopStart, origTopStart[i]);
+                    m.SetFloat(PropTopEnd, origTopEnd[i]);
+                }
+                else
+                {
+                    m.SetFloat(PropTopStart, 1f);
+                    m.SetFloat(PropTopEnd, 1f);
+                }
             }
         }
 
         lastShowTopFade = showTopFade;
         lastShowBottomFade = showBottomFade;
-        lastTopStart = topStart;
-        lastTopEnd = topEnd;
-        lastBotStart = botStart;
-        lastBotEnd = botEnd;
         hasAppliedState = true;
     }
 
-    private void ClipAndFadeBubbles(bool showTopFade, bool showBottomFade)
+    private void SyncTextAlpha(bool showTopFade, bool showBottomFade)
     {
         if (contentRect == null) return;
 
-        float vpMinY = vpWorldCorners[0].y;
-        float vpMaxY = vpWorldCorners[2].y;
-        float vpHeightWorld = vpMaxY - vpMinY;
-        if (vpHeightWorld <= 0.001f) return;
+        float topStart = (origBottomStart != null && origBottomEnd != null && origBottomEnd[2] > origBottomStart[2])
+            ? origBottomStart[2]
+            : ((origBottomStart != null && origBottomEnd != null && origBottomEnd[0] > origBottomStart[0]) ? origBottomStart[0] : 0.01f);
+        float topEnd = (origBottomStart != null && origBottomEnd != null && origBottomEnd[2] > origBottomStart[2])
+            ? origBottomEnd[2]
+            : ((origBottomStart != null && origBottomEnd != null && origBottomEnd[0] > origBottomStart[0]) ? origBottomEnd[0] : 0.322f);
 
-        float topFadeWorld = vpHeightWorld * TopFadeFrac;
-        float botFadeWorld = vpHeightWorld * BottomFadeFrac;
+        float botStart = (origTopStart != null && origTopEnd != null && origTopEnd[2] > origTopStart[2])
+            ? origTopStart[2]
+            : ((origTopStart != null && origTopEnd != null && origTopEnd[0] > origTopStart[0]) ? origTopStart[0] : 0.65f);
+        float botEnd = (origTopStart != null && origTopEnd != null && origTopEnd[2] > origTopStart[2])
+            ? origTopEnd[2]
+            : ((origTopStart != null && origTopEnd != null && origTopEnd[0] > origTopStart[0]) ? origTopEnd[0] : 0.70f);
+
+        Canvas rootCanvas = contentRect.GetComponentInParent<Canvas>();
+        Camera uiCam = (rootCanvas != null && rootCanvas.renderMode != RenderMode.ScreenSpaceOverlay) ? rootCanvas.worldCamera : null;
+        float sh = Mathf.Max(1f, (float)Screen.height);
 
         int count = contentRect.childCount;
         for (int i = 0; i < count; i++)
@@ -330,97 +303,30 @@ public class AlphaChatScrollFade : MonoBehaviour
             RectTransform bubbleRt = contentRect.GetChild(i) as RectTransform;
             if (bubbleRt == null || !bubbleRt.gameObject.activeInHierarchy) continue;
 
-            bubbleRt.GetWorldCorners(bubbleWorldCorners);
-            float bMinY = bubbleWorldCorners[0].y;
-            float bMaxY = bubbleWorldCorners[2].y;
-            float bCenterY = 0.5f * (bMinY + bMaxY);
-
-            bool completelyOutside = (bMaxY <= vpMinY + 0.0001f) || (bMinY >= vpMaxY - 0.0001f);
-
-            float textAlpha = 1f;
-            if (completelyOutside)
-            {
-                textAlpha = 0f;
-            }
-            else
-            {
-                if (showTopFade && topFadeWorld > 0.0001f)
-                {
-                    float distFromTop = vpMaxY - bCenterY;
-                    textAlpha *= Mathf.Clamp01(distFromTop / topFadeWorld);
-                }
-                if (showBottomFade && botFadeWorld > 0.0001f)
-                {
-                    float distFromBot = bCenterY - vpMinY;
-                    textAlpha *= Mathf.Clamp01(distFromBot / botFadeWorld);
-                }
-            }
-
-            // OverrideSorting on bubble Canvases bypasses Viewport's RectMask2D;
-            // apply Viewport's clip rect directly in each bubble Canvas's local space.
             TextMeshProUGUI tmp = bubbleRt.GetComponent<TextMeshProUGUI>();
-            if (tmp != null)
+            if (tmp == null) continue;
+
+            float targetAlpha = 1f;
+            if (showTopFade || showBottomFade)
             {
-                Vector3 bl = bubbleRt.InverseTransformPoint(vpWorldCorners[0]);
-                Vector3 tr = bubbleRt.InverseTransformPoint(vpWorldCorners[2]);
-                Rect clipInBubble = Rect.MinMaxRect(
-                    Mathf.Min(bl.x, tr.x),
-                    Mathf.Min(bl.y, tr.y),
-                    Mathf.Max(bl.x, tr.x),
-                    Mathf.Max(bl.y, tr.y)
-                );
+                bubbleRt.GetWorldCorners(bubbleWorldCorners);
+                Vector3 centerWorld = 0.5f * (bubbleWorldCorners[0] + bubbleWorldCorners[2]);
+                Vector2 spCenter = RectTransformUtility.WorldToScreenPoint(uiCam, centerWorld);
+                float screenY01 = Mathf.Clamp01(1f - (spCenter.y / sh));
 
-                tmp.SetClipRect(clipInBubble, true);
-                CanvasRenderer tcr = tmp.canvasRenderer;
-                if (tcr != null)
+                if (showTopFade && topEnd > topStart)
                 {
-                    tcr.cull = completelyOutside || textAlpha <= 0.005f;
+                    targetAlpha *= Mathf.Clamp01(Mathf.InverseLerp(topStart, topEnd, screenY01));
                 }
-                if (Mathf.Abs(tmp.alpha - textAlpha) > 0.01f)
+                if (showBottomFade && botEnd > botStart)
                 {
-                    tmp.alpha = textAlpha;
-                }
-
-                TMP_SubMeshUI[] subs = bubbleRt.GetComponentsInChildren<TMP_SubMeshUI>(true);
-                for (int s = 0; s < subs.Length; s++)
-                {
-                    TMP_SubMeshUI sub = subs[s];
-                    if (sub == null) continue;
-                    sub.SetClipRect(clipInBubble, true);
-                    CanvasRenderer scr = sub.canvasRenderer;
-                    if (scr != null)
-                    {
-                        scr.cull = completelyOutside || textAlpha <= 0.005f;
-                    }
-                    sub.CrossFadeAlpha(textAlpha, 0f, true);
+                    targetAlpha *= Mathf.Clamp01(1f - Mathf.InverseLerp(botStart, botEnd, screenY01));
                 }
             }
 
-            Image[] imgs = bubbleRt.GetComponentsInChildren<Image>(true);
-            for (int j = 0; j < imgs.Length; j++)
+            if (Mathf.Abs(tmp.alpha - targetAlpha) > 0.01f)
             {
-                Image img = imgs[j];
-                if (img == null) continue;
-                RectTransform imgRt = img.rectTransform;
-                if (imgRt == null) continue;
-
-                imgRt.GetWorldCorners(bubbleWorldCorners);
-                bool imgOutside = (bubbleWorldCorners[2].y <= vpMinY + 0.0001f) || (bubbleWorldCorners[0].y >= vpMaxY - 0.0001f);
-
-                Vector3 ibl = imgRt.InverseTransformPoint(vpWorldCorners[0]);
-                Vector3 itr = imgRt.InverseTransformPoint(vpWorldCorners[2]);
-                Rect clipInImage = Rect.MinMaxRect(
-                    Mathf.Min(ibl.x, itr.x),
-                    Mathf.Min(ibl.y, itr.y),
-                    Mathf.Max(ibl.x, itr.x),
-                    Mathf.Max(ibl.y, itr.y)
-                );
-                img.SetClipRect(clipInImage, true);
-                CanvasRenderer icr = img.canvasRenderer;
-                if (icr != null)
-                {
-                    icr.cull = imgOutside;
-                }
+                tmp.alpha = targetAlpha;
             }
         }
     }

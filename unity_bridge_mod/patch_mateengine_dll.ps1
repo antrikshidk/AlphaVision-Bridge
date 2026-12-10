@@ -6,8 +6,13 @@ param(
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
+$studioCfgPath = Join-Path $repoRoot "studio_config.json"
 $cfgPath = Join-Path $repoRoot "config.json"
+$studioCfg = $null
 $cfg = $null
+if (Test-Path $studioCfgPath) {
+    try { $studioCfg = Get-Content -Path $studioCfgPath -Raw | ConvertFrom-Json } catch { }
+}
 if (Test-Path $cfgPath) {
     try { $cfg = Get-Content -Path $cfgPath -Raw | ConvertFrom-Json } catch { }
 }
@@ -23,11 +28,13 @@ if (Test-Path $envPath) {
 
 if ([string]::IsNullOrWhiteSpace($DnlibPath)) {
     if ($envMap.ContainsKey("DNLIB_PATH") -and $envMap["DNLIB_PATH"]) { $DnlibPath = $envMap["DNLIB_PATH"] }
+    elseif ($studioCfg -and $studioCfg.paths -and $studioCfg.paths.dnlib_path) { $DnlibPath = [string]$studioCfg.paths.dnlib_path }
     elseif ($cfg -and $cfg.dnlib_path) { $DnlibPath = [string]$cfg.dnlib_path }
     else { $DnlibPath = Join-Path $PSScriptRoot "dnlib.dll" }
 }
 if ([string]::IsNullOrWhiteSpace($MateEngineDir)) {
     if ($envMap.ContainsKey("MATEENGINE_DIR") -and $envMap["MATEENGINE_DIR"]) { $MateEngineDir = $envMap["MATEENGINE_DIR"] }
+    elseif ($studioCfg -and $studioCfg.paths -and $studioCfg.paths.mateengine_dir) { $MateEngineDir = [string]$studioCfg.paths.mateengine_dir }
     elseif ($cfg -and $cfg.mateengine_dir) { $MateEngineDir = [string]$cfg.mateengine_dir }
     else { $MateEngineDir = Split-Path -Parent (Split-Path -Parent $repoRoot) }
 }
@@ -41,11 +48,25 @@ if (-not (Test-Path $managedDir)) {
 }
 
 Add-Type -Path $DnlibPath
-$srcDll = Join-Path $managedDir "Assembly-CSharp.dll.before_patch"
+$origDll = Join-Path $managedDir "Assembly-CSharp.dll.orig"
+$beforePatchDll = Join-Path $managedDir "Assembly-CSharp.dll.before_patch"
 $targetDll = Join-Path $managedDir "Assembly-CSharp.dll"
 $corePath = Join-Path $managedDir "UnityEngine.CoreModule.dll"
 
-Write-Host "Step 1: Loading clean base Assembly-CSharp.dll.before_patch..."
+if (-not (Test-Path $origDll)) {
+    if (Test-Path $beforePatchDll) {
+        Copy-Item -Path $beforePatchDll -Destination $origDll -Force
+        Write-Host "Step 0: Saved clean backup Assembly-CSharp.dll.orig from Assembly-CSharp.dll.before_patch."
+    } elseif (Test-Path $targetDll) {
+        Copy-Item -Path $targetDll -Destination $origDll -Force
+        Write-Host "Step 0: Saved clean backup Assembly-CSharp.dll.orig from Assembly-CSharp.dll."
+    } else {
+        throw "No clean Assembly-CSharp.dll found in '$managedDir'."
+    }
+}
+$srcDll = $origDll
+
+Write-Host "Step 1: Restoring & loading clean base Assembly-CSharp.dll.orig..."
 $mod = [dnlib.DotNet.ModuleDefMD]::Load($srcDll)
 $coreMod = [dnlib.DotNet.ModuleDefMD]::Load($corePath)
 
@@ -310,6 +331,7 @@ function Inject-HelperMonoBehaviour {
             "UnityEngine.CoreModule.dll",
             "UnityEngine.UI.dll",
             "UnityEngine.UIModule.dll",
+            "UnityEngine.TextRenderingModule.dll",
             "Unity.TextMeshPro.dll",
             "UnityEngine.UnityWebRequestModule.dll"
         )
@@ -593,6 +615,46 @@ $cBody.OptimizeBranches()
 $cBody.OptimizeMacros()
 Write-Host "  AlphaChatScrollFade injected and hooked into LLMUnitySamples.ChatBot.Start()."
 
+Write-Host "Step 5C: Exposing /health and /ping endpoints in MateEngineBridge.RouteRequest..."
+$routeReq = $bridge.FindMethod("RouteRequest")
+$handleStatus = $bridge.FindMethod("HandleStatus")
+if ($null -eq $routeReq -or -not $routeReq.HasBody) { throw "MateEngineBridge.RouteRequest not found." }
+if ($null -eq $handleStatus) { throw "MateEngineBridge.HandleStatus not found." }
+
+$strEqMethod = [string].GetMethod("op_Equality", [type[]]@([string], [string]))
+if ($null -eq $strEqMethod) { throw "System.String::op_Equality not found." }
+$strEqRef = $mod.Import($strEqMethod)
+
+$rBody = $routeReq.Body
+$rBody.SimplifyMacros($routeReq.Parameters)
+$rBody.SimplifyBranches()
+$rInstrs = $rBody.Instructions
+
+$origFirst = $rInstrs[0]
+$lblHealth = [dnlib.DotNet.Emit.OpCodes]::Ldarg_0.ToInstruction()
+
+$healthInsts = New-Object System.Collections.Generic.List[dnlib.DotNet.Emit.Instruction]
+$healthInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldarg_1.ToInstruction())
+$healthInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Ldstr, "/health"))
+$healthInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$strEqRef))
+$healthInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brtrue.ToInstruction($lblHealth))
+
+$healthInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldarg_1.ToInstruction())
+$healthInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Ldstr, "/ping"))
+$healthInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$strEqRef))
+$healthInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brfalse.ToInstruction($origFirst))
+
+$healthInsts.Add($lblHealth)
+$healthInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$handleStatus))
+$healthInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ret.ToInstruction())
+
+for ($i = 0; $i -lt $healthInsts.Count; $i++) {
+    $rInstrs.Insert($i, $healthInsts[$i])
+}
+$rBody.OptimizeBranches()
+$rBody.OptimizeMacros()
+Write-Host "  /health and /ping routes injected into MateEngineBridge.RouteRequest."
+
 Write-Host "Step 6: Writing modified Assembly-CSharp.dll..."
 $mod.Write($targetDll)
 $mod.Dispose()
@@ -613,6 +675,11 @@ try {
     $vc = $verifyMod.Find("LLMUnitySamples.ChatBot", $true).FindMethod("Start")
     $hasFadeCall = $vc.Body.Instructions | Where-Object { $_.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Call -and $_.Operand.ToString() -match "AlphaChatScrollFade::Attach" } | Select-Object -First 1
     if (-not $hasFadeCall) { throw "Verification failed: Attach call missing from LLMUnitySamples.ChatBot.Start()." }
+
+    $vr = $verifyMod.Find("MateEngineBridge", $true).FindMethod("RouteRequest")
+    $hasHealth = $vr.Body.Instructions | Where-Object { $_.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Ldstr -and $_.Operand -eq "/health" } | Select-Object -First 1
+    $hasPing = $vr.Body.Instructions | Where-Object { $_.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Ldstr -and $_.Operand -eq "/ping" } | Select-Object -First 1
+    if (-not $hasHealth -or -not $hasPing) { throw "Verification failed: /health or /ping missing from MateEngineBridge.RouteRequest()." }
 
     $badRefs = $verifyMod.GetAssemblyRefs() | Where-Object { $_.Name -match "tmp|Assembly-CSharp" }
     if ($badRefs) { throw ("Verification failed: stray assembly ref(s): " + ($badRefs.Name -join ", ")) }
