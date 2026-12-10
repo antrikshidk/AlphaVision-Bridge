@@ -37,14 +37,19 @@ class VisionSettings:
 
 @dataclass
 class TTSSettings:
-    provider: str = "sapi"  # kokoro | openai_speech | sapi | none
-    voice: str = "af_heart"
+    provider: str = "edge"  # edge | kokoro | openai_speech | sapi | none
+    voice: str = "en-US-AriaNeural"
     speed: float = 1.0
     kokoro_model_path: str = ""
     kokoro_voices_path: str = ""
     openai_tts_url: str = "http://localhost:8880/v1/audio/speech"
     openai_tts_model: str = "kokoro"
     lipsync_enabled: bool = True
+    rvc_enabled: bool = False
+    rvc_model_path: str = ""
+    rvc_index_path: str = ""
+    rvc_pitch_shift: int = 0
+    rvc_index_rate: float = 0.75
 
 
 @dataclass
@@ -69,6 +74,7 @@ class PortSettings:
 
 @dataclass
 class StudioConfig:
+    setup_complete: bool = False
     vision_backend: str = "gemini"  # gemini | ollama | lmstudio | llama_server | openai_compatible
     gemini: GeminiSettings = field(default_factory=GeminiSettings)
     openai_compatible: OpenAICompatibleSettings = field(default_factory=OpenAICompatibleSettings)
@@ -86,6 +92,7 @@ class StudioConfig:
         if not isinstance(data, dict):
             return cls()
         return cls(
+            setup_complete=bool(data.get("setup_complete", False)),
             vision_backend=str(data.get("vision_backend", "gemini")),
             gemini=_merge_dc(GeminiSettings, data.get("gemini")),
             openai_compatible=_merge_dc(OpenAICompatibleSettings, data.get("openai_compatible")),
@@ -117,6 +124,9 @@ def load_studio_config(config_path: Path | str | None = None) -> StudioConfig:
 
     if not cfg.gemini.api_key:
         cfg.gemini.api_key = os.getenv("GEMINI_API_KEY", "")
+    bundled_dnlib = STUDIO_ROOT / "bin" / "dnlib.dll"
+    if (not cfg.paths.dnlib_path or not Path(cfg.paths.dnlib_path).exists()) and bundled_dnlib.exists():
+        cfg.paths.dnlib_path = str(bundled_dnlib)
     return cfg
 
 

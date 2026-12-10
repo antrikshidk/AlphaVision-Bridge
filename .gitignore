@@ -9,3 +9,6 @@ logs/
 brain_state.json
 *.dll
 *.exe
+
+*.onnx
+*.pth

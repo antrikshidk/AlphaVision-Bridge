@@ -25,13 +25,17 @@ import time
 import threading
 import queue
 import datetime
+import sys
 from collections import deque
 from dataclasses import dataclass, asdict
 from pathlib import Path
 from typing import Optional, List, Dict, Any
 
-import google.generativeai as genai
+_STUDIO_ROOT = str(Path(__file__).resolve().parent.parent.parent)
+if _STUDIO_ROOT not in sys.path:
+    sys.path.insert(0, _STUDIO_ROOT)
 
+from core.reaction_engine import parse_expression_tags
 from engine.perception import PerceptionSnapshot, _WINDOW_TAGS, _tag_window, tag_window, enhance_low_light
 
 logger = logging.getLogger("alphavision.brain")
@@ -318,10 +322,13 @@ class BrainEngine:
         self,
         snapshot_queue: queue.Queue,
         remark_callback,        # callable(remark: str) — sends to Dispatcher
-        gemini_model,           # configured FastGeminiClient or GenerativeModel
+        gemini_model,           # configured VisionProvider (or mock in tests)
         visual_fetcher=None,    # callable(include_roi=True) -> dict(screen_blob, cam_blob, focus_crop_blob)
         require_vision: bool = False,
         user_name: Optional[str] = None,
+        persona_preset: Optional[str] = None,
+        delta_sensitivity: float = 0.08,
+        reaction_engine=None,
     ):
         self._snap_q   = snapshot_queue
         self._remark_cb = remark_callback
@@ -329,6 +336,12 @@ class BrainEngine:
         self._visual_fetcher = visual_fetcher
         self._require_vision = require_vision
         self._user_name = (user_name or os.getenv("USER_NAME") or "User").strip() or "User"
+        self._persona_preset = (persona_preset or "Playful Companion").strip() or "Playful Companion"
+        self._delta_sensitivity = max(0.01, float(delta_sensitivity or 0.08))
+        self._screen_delta_threshold = max(1.0, 4.5 * (self._delta_sensitivity / 0.08))
+        self._cam_delta_threshold = max(1.5, 8.5 * (self._delta_sensitivity / 0.08))
+        self._reaction_engine = reaction_engine
+        self._last_generated_expressions: List[str] = []
         self._stop     = threading.Event()
         self._lock     = threading.Lock()
 
@@ -467,7 +480,7 @@ class BrainEngine:
             snap.eye_contact and prev_snap is not None and not prev_snap.eye_contact
         )
 
-        if reason or screen_delta >= 4.5 or cam_delta >= 8.5 or eye_contact_flipped:
+        if reason or screen_delta >= self._screen_delta_threshold or cam_delta >= self._cam_delta_threshold or eye_contact_flipped:
             trigger_key = "screen_delta_shift"
             if reason == "error_flash":
                 trigger_key = "screen_error_flash"
@@ -642,6 +655,11 @@ class BrainEngine:
                     logger.info("[BRAIN REMARK] '%s'", remark)
                     # Short-term ambient context injection (Dual-Channel Memory)
                     set_last_ambient_poke(remark, snap.active_window)
+                    if self._reaction_engine is not None:
+                        exprs = list(getattr(self, "_last_generated_expressions", []) or [])
+                        expr_prefix = " ".join(f"[[EXPR: {e}]]" for e in exprs)
+                        reaction_payload = f"{expr_prefix} {remark}".strip() if expr_prefix else remark
+                        self._reaction_engine.process_reply(reaction_payload, speak=True)
                     self._remark_cb(remark)
             except Exception as exc:
                 logger.error("[BRAIN] Remark generation failed: %s", exc)
@@ -677,6 +695,8 @@ class BrainEngine:
             situation_desc = template
 
         persona_header = _PERSONA_HEADER.format(user_name=self._user_name)
+        if self._persona_preset:
+            persona_header = f"[Persona Preset: {self._persona_preset}]\n{persona_header}"
 
         neg_clause = ""
         if sleep_on_cooldown:
@@ -744,7 +764,9 @@ class BrainEngine:
             response = self._model.generate_content(parts)
 
         raw_text = response.text.strip() if (response and hasattr(response, "text") and response.text) else ""
-        cleaned = clean_thought(raw_text)
+        stripped_text, parsed_exprs = parse_expression_tags(raw_text)
+        self._last_generated_expressions = parsed_exprs
+        cleaned = clean_thought(stripped_text)
         if not cleaned:
             return None
 
@@ -776,8 +798,10 @@ class BrainEngine:
                         generation_config={"temperature": 0.65, "max_output_tokens": 40}
                     )
                     rec_text = rec_resp.text.strip() if (rec_resp and hasattr(rec_resp, "text")) else ""
-                    rec_cleaned = clean_thought(rec_text)
+                    rec_stripped, rec_exprs = parse_expression_tags(rec_text)
+                    rec_cleaned = clean_thought(rec_stripped)
                     if rec_cleaned and not any(re.search(rf"\b{re.escape(kw)}\b", rec_cleaned, re.IGNORECASE) for kw in SLEEP_KEYWORDS):
+                        self._last_generated_expressions = rec_exprs
                         return rec_cleaned
                 except Exception as rec_err:
                     logger.debug("[BRAIN] Recovery prompt error: %s", rec_err)

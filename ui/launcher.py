@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QPushButton,
     QSlider,
+    QSpinBox,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -34,9 +35,16 @@ STUDIO_ROOT = Path(__file__).resolve().parent.parent
 if str(STUDIO_ROOT) not in sys.path:
     sys.path.insert(0, str(STUDIO_ROOT))
 
-from core.reaction_engine import ReactionEngine, create_tts_provider
+from core.reaction_engine import (
+    EDGE_VOICES,
+    KOKORO_VOICES,
+    ReactionEngine,
+    create_tts_provider,
+    list_rvc_models,
+)
 from core.studio_config import StudioConfig, load_studio_config, save_studio_config
 from core.vision_provider import BACKEND_PRESET_URLS
+from ui.setup_wizard import PatchWorkerThread, SetupWizardDialog, detect_local_paths
 
 
 CYBERPUNK_QSS = """
@@ -62,7 +70,7 @@ QGroupBox::title {
     padding: 0 6px;
     letter-spacing: 1px;
 }
-QLineEdit, QComboBox, QDoubleSpinBox {
+QLineEdit, QComboBox, QDoubleSpinBox, QSpinBox {
     background-color: #111827;
     border: 1px solid #334155;
     border-radius: 6px;
@@ -84,11 +92,11 @@ QPushButton:hover {
     background-color: #00f0ff;
     color: #07090f;
 }
-QPushButton#StartBtn {
+QPushButton#StartBtn, QPushButton#LaunchAllBtn {
     border-color: #3fffa8;
     color: #3fffa8;
 }
-QPushButton#StartBtn:hover {
+QPushButton#StartBtn:hover, QPushButton#LaunchAllBtn:hover {
     background-color: #3fffa8;
     color: #07090f;
 }
@@ -126,74 +134,7 @@ QTextEdit {
 """
 
 
-def detect_local_paths() -> tuple[str, str, str]:
-    """Auto-detect local MateEngine, SillyTavern, and dnlib paths without bundling them."""
-    drive_root = STUDIO_ROOT.parent
-    me_candidates = [
-        drive_root / "MateEngineWin3.2 modded",
-        drive_root / "MateEngine",
-        drive_root / "mate_engine",
-        Path.home() / "Desktop" / "MateEngine",
-    ]
-    st_candidates = [
-        drive_root / "mate_engine" / "SillyTavern-Launcher" / "SillyTavern",
-        drive_root / "SillyTavern-Launcher" / "SillyTavern",
-        drive_root / "SillyTavern",
-    ]
-    dnlib_candidates = [
-        STUDIO_ROOT / "oss_patcher" / "dnlib.dll",
-        drive_root / "dnSpy-netframework" / "bin" / "dnlib.dll",
-    ]
-
-    me_found = next((str(p) for p in me_candidates if (p / "MateEngineX.exe").exists()), "")
-    st_found = next((str(p) for p in st_candidates if (p / "server.js").exists()), "")
-    dn_found = next((str(p) for p in dnlib_candidates if p.exists()), "")
-    return me_found, st_found, dn_found
-
-
-class PatchWorkerThread(QThread):
-    log_line = Signal(str)
-    finished_ok = Signal(bool, str)
-
-    def __init__(self, mateengine_dir: str, dnlib_path: str):
-        super().__init__()
-        self.mateengine_dir = mateengine_dir
-        self.dnlib_path = dnlib_path
-
-    def run(self):
-        patcher = STUDIO_ROOT / "oss_patcher" / "patch_mateengine_dll.ps1"
-        if not patcher.exists():
-            self.finished_ok.emit(False, f"Patch script missing: {patcher}")
-            return
-        cmd = [
-            "powershell.exe",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            str(patcher),
-            "-MateEngineDir",
-            self.mateengine_dir,
-        ]
-        if self.dnlib_path:
-            cmd.extend(["-DnlibPath", self.dnlib_path])
-        try:
-            proc = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                self.log_line.emit(line.rstrip())
-            code = proc.wait()
-            if code == 0:
-                self.finished_ok.emit(True, "Bridge patch verified and applied cleanly.")
-            else:
-                self.finished_ok.emit(False, f"Patcher exited with code {code}.")
-        except Exception as exc:
-            self.finished_ok.emit(False, f"Patch execution failed: {exc}")
+# Imported from ui.setup_wizard: detect_local_paths, PatchWorkerThread
 
 
 class AlphaVisionStudioWindow(QMainWindow):
@@ -215,6 +156,9 @@ class AlphaVisionStudioWindow(QMainWindow):
         self._health_timer = QTimer(self)
         self._health_timer.timeout.connect(self._poll_health)
         self._health_timer.start(3000)
+
+        if not self.config.setup_complete:
+            QTimer.singleShot(150, self._on_open_wizard)
 
     def _auto_fill_paths(self):
         me_dir, st_dir, dn_path = detect_local_paths()
@@ -239,6 +183,10 @@ class AlphaVisionStudioWindow(QMainWindow):
         title.setStyleSheet("color: #00f0ff; letter-spacing: 2px;")
         header.addWidget(title)
         header.addStretch()
+
+        self.wizard_btn = QPushButton("SETUP WIZARD")
+        self.wizard_btn.clicked.connect(self._on_open_wizard)
+        header.addWidget(self.wizard_btn)
 
         self.bridge_badge = QLabel("BRIDGE :5001 OFFLINE")
         self.mate_badge = QLabel("MATEENGINE :8787 OFFLINE")
@@ -319,18 +267,31 @@ class AlphaVisionStudioWindow(QMainWindow):
         grid.addWidget(perc_box, 1, 0)
 
         # 4. TTS Voice & Persona Presets
-        tts_box = QGroupBox("04 // VOICE TTS & PERSONA")
+        tts_box = QGroupBox("04 // VOICE TTS, RVC SKIN & PERSONA")
         t_form = QFormLayout(tts_box)
 
         self.tts_combo = QComboBox()
-        self.tts_combo.addItems(["sapi", "kokoro", "openai_speech", "none"])
-        self.voice_edit = QLineEdit()
+        self.tts_combo.addItems(["edge", "kokoro", "openai_speech", "sapi", "none"])
+        self.tts_combo.currentTextChanged.connect(self._on_tts_provider_changed)
+
+        self.voice_combo = QComboBox()
+        self.voice_combo.setEditable(True)
+
+        self.chk_rvc = QCheckBox("Enable RVC Voice Skin")
+        self.rvc_combo = QComboBox()
+        self.rvc_pitch_spin = QSpinBox()
+        self.rvc_pitch_spin.setRange(-12, 12)
+        self.rvc_pitch_spin.setSuffix(" st")
+
         self.persona_combo = QComboBox()
         self.persona_combo.addItems(["Playful Companion", "Tsundere Dev", "Study Coach", "Unfiltered"])
         self.user_name_edit = QLineEdit()
 
         t_form.addRow("TTS Engine:", self.tts_combo)
-        t_form.addRow("TTS Voice:", self.voice_edit)
+        t_form.addRow("TTS Voice:", self.voice_combo)
+        t_form.addRow(self.chk_rvc)
+        t_form.addRow("RVC Model:", self.rvc_combo)
+        t_form.addRow("RVC Pitch:", self.rvc_pitch_spin)
         t_form.addRow("Persona:", self.persona_combo)
         t_form.addRow("User Name:", self.user_name_edit)
         grid.addWidget(tts_box, 1, 1)
@@ -341,6 +302,11 @@ class AlphaVisionStudioWindow(QMainWindow):
         self.save_btn.clicked.connect(self._save_from_ui)
         self.test_react_btn = QPushButton("Test Expression + TTS")
         self.test_react_btn.clicked.connect(self._on_test_reaction)
+        self.launch_me_btn = QPushButton("LAUNCH MATEENGINE")
+        self.launch_me_btn.clicked.connect(self._on_launch_mateengine)
+        self.launch_all_btn = QPushButton("LAUNCH ALL (AVATAR + BRIDGE)")
+        self.launch_all_btn.setObjectName("LaunchAllBtn")
+        self.launch_all_btn.clicked.connect(self._on_launch_all)
         self.start_btn = QPushButton("START BRIDGE")
         self.start_btn.setObjectName("StartBtn")
         self.start_btn.clicked.connect(self._on_start)
@@ -352,6 +318,8 @@ class AlphaVisionStudioWindow(QMainWindow):
         ctrl_row.addWidget(self.save_btn)
         ctrl_row.addWidget(self.test_react_btn)
         ctrl_row.addStretch()
+        ctrl_row.addWidget(self.launch_me_btn)
+        ctrl_row.addWidget(self.launch_all_btn)
         ctrl_row.addWidget(self.start_btn)
         ctrl_row.addWidget(self.stop_btn)
         outer.addLayout(ctrl_row)
@@ -401,11 +369,52 @@ class AlphaVisionStudioWindow(QMainWindow):
         t_idx = self.tts_combo.findText(c.tts.provider)
         if t_idx >= 0:
             self.tts_combo.setCurrentIndex(t_idx)
-        self.voice_edit.setText(c.tts.voice)
+        self._populate_voice_combo(self.tts_combo.currentText(), c.tts.voice)
+
+        self.chk_rvc.setChecked(c.tts.rvc_enabled)
+        self._rvc_models = list_rvc_models()
+        self.rvc_combo.clear()
+        self.rvc_combo.addItem("(None)", "")
+        for item in self._rvc_models:
+            self.rvc_combo.addItem(f"{item['name']} ({item['format']})", item["model_path"])
+        if c.tts.rvc_model_path:
+            r_idx = self.rvc_combo.findData(c.tts.rvc_model_path)
+            if r_idx >= 0:
+                self.rvc_combo.setCurrentIndex(r_idx)
+            else:
+                self.rvc_combo.addItem(Path(c.tts.rvc_model_path).name, c.tts.rvc_model_path)
+                self.rvc_combo.setCurrentIndex(self.rvc_combo.count() - 1)
+        self.rvc_pitch_spin.setValue(int(c.tts.rvc_pitch_shift))
+
         p_idx = self.persona_combo.findText(c.persona.preset)
         if p_idx >= 0:
             self.persona_combo.setCurrentIndex(p_idx)
         self.user_name_edit.setText(c.persona.user_name)
+
+    def _populate_voice_combo(self, provider: str, current_voice: str = ""):
+        self.voice_combo.clear()
+        if provider == "edge":
+            self.voice_combo.addItems(EDGE_VOICES)
+        elif provider in ("kokoro", "openai_speech"):
+            self.voice_combo.addItems(KOKORO_VOICES)
+        else:
+            self.voice_combo.addItem(current_voice or "default")
+        if current_voice:
+            idx = self.voice_combo.findText(current_voice)
+            if idx >= 0:
+                self.voice_combo.setCurrentIndex(idx)
+            else:
+                self.voice_combo.setCurrentText(current_voice)
+
+    def _on_tts_provider_changed(self, provider: str):
+        self._populate_voice_combo(provider)
+
+    def _on_open_wizard(self):
+        dlg = SetupWizardDialog(config=self.config, parent=self)
+        if dlg.exec():
+            self.config = load_studio_config()
+            self._load_into_ui()
+            self._append_log("[WIZARD] Setup completed and saved to studio_config.json.")
 
     def _sync_backend_fields(self):
         b = self.backend_combo.currentText()
@@ -449,8 +458,16 @@ class AlphaVisionStudioWindow(QMainWindow):
         c.vision.delta_sensitivity = self.sens_slider.value() / 100.0
 
         c.tts.provider = self.tts_combo.currentText()
-        c.tts.voice = self.voice_edit.text().strip() or "af_heart"
+        c.tts.voice = self.voice_combo.currentText().strip() or "en-US-AriaNeural"
         c.tts.lipsync_enabled = self.chk_lipsync.isChecked()
+        c.tts.rvc_enabled = self.chk_rvc.isChecked()
+        chosen_rvc = str(self.rvc_combo.currentData() or "").strip()
+        c.tts.rvc_model_path = chosen_rvc
+        for item in getattr(self, "_rvc_models", []):
+            if item["model_path"] == chosen_rvc:
+                c.tts.rvc_index_path = item["index_path"]
+                break
+        c.tts.rvc_pitch_shift = int(self.rvc_pitch_spin.value())
         c.persona.preset = self.persona_combo.currentText()
         c.persona.user_name = self.user_name_edit.text().strip() or "User"
 
@@ -511,6 +528,61 @@ class AlphaVisionStudioWindow(QMainWindow):
             "[[EXPR: smug]] AlphaVision Studio expression and voice link online."
         )
         self._append_log(f"[TEST REACTION] Expr={res.expressions} | Text='{res.clean_text}'")
+
+    @staticmethod
+    def _find_mateengine_exe(mateengine_dir: str) -> Optional[Path]:
+        if not mateengine_dir:
+            return None
+        base = Path(mateengine_dir)
+        if not base.exists() or not base.is_dir():
+            return None
+        preferred = base / "MateEngineX.exe"
+        if preferred.exists():
+            return preferred
+        matches = sorted(base.glob("MateEngine*.exe"))
+        return matches[0] if matches else None
+
+    @staticmethod
+    def _is_process_running(exe_name: str) -> bool:
+        try:
+            res = subprocess.run(
+                ["tasklist", "/FO", "CSV", "/NH"],
+                capture_output=True,
+                text=True,
+                timeout=4,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            target = exe_name.lower()
+            for line in res.stdout.splitlines():
+                if f'"{target}"' in line.lower() or "mateengine" in line.lower():
+                    return True
+        except Exception:
+            pass
+        return False
+
+    def _on_launch_mateengine(self):
+        cfg = self._save_from_ui()
+        me_dir = cfg.paths.mateengine_dir.strip()
+        exe_path = self._find_mateengine_exe(me_dir)
+        if exe_path is None:
+            self._append_log(
+                f"[ERROR] MateEngine executable not found in '{me_dir}'. Set MateEngine Dir in Section 01."
+            )
+            return
+
+        if self._is_process_running(exe_path.name):
+            self._append_log(f"[PROCESS] MateEngine is already running ({exe_path.name}).")
+            return
+
+        ok, pid = QProcess.startDetached(str(exe_path), [], str(exe_path.parent))
+        if ok:
+            self._append_log(f"[PROCESS] Launched {exe_path.name} (pid={pid})")
+        else:
+            self._append_log(f"[ERROR] Failed to launch {exe_path}")
+
+    def _on_launch_all(self):
+        self._on_launch_mateengine()
+        self._on_start()
 
     def _on_start(self):
         cfg = self._save_from_ui()
