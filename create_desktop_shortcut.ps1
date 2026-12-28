@@ -11,14 +11,14 @@ if (-not (Test-Path $launcherPy)) {
 }
 
 $desktop = [Environment]::GetFolderPath("Desktop")
-$lnkPath = Join-Path $desktop "AlphaVision Studio.lnk"
+$lnkPath = Join-Path $desktop "AlphaVision Bridge.lnk"
 
 $wsh = New-Object -ComObject WScript.Shell
 $shortcut = $wsh.CreateShortcut($lnkPath)
 $shortcut.TargetPath = $pythonw
 $shortcut.Arguments = "`"$launcherPy`""
 $shortcut.WorkingDirectory = $studioRoot
-$shortcut.Description = "Launch AlphaVision Studio Control Deck (console-free)"
+$shortcut.Description = "Launch AlphaVision Bridge Control Deck (console-free)"
 
 $cfgPath = Join-Path $studioRoot "studio_config.json"
 if (Test-Path $cfgPath) {

@@ -55,9 +55,24 @@ public class AlphaChatScrollFade : MonoBehaviour
     public void Bind(ChatBot bot)
     {
         chatBot = bot;
+        RouteChatBotToAlphaVision();
         CaptureMaterials();
         ResolveScrollRect();
         EvaluateAndApply(true);
+    }
+
+    private void RouteChatBotToAlphaVision()
+    {
+        if (chatBot == null) return;
+        if (string.IsNullOrEmpty(chatBot.sillyTavernUrl) || chatBot.sillyTavernUrl.IndexOf(":8000", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            chatBot.sillyTavernUrl = "http://127.0.0.1:5001";
+            Debug.Log("[AlphaChatScrollFade] Routed ChatBot directly to AlphaVision Bridge (http://127.0.0.1:5001).");
+        }
+        if (chatBot.sillyTavernTimeout < 45)
+        {
+            chatBot.sillyTavernTimeout = 45;
+        }
     }
 
     private void CaptureMaterials()

@@ -1,3 +1,4 @@
+from collections import deque
 import base64
 import io
 import os
@@ -7,6 +8,8 @@ from pathlib import Path
 # Ensure script executes in local alpha_env venv if accidentally invoked via global python
 BASE_DIR = Path(__file__).resolve().parent
 STUDIO_ROOT = BASE_DIR.parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
 if str(STUDIO_ROOT) not in sys.path:
     sys.path.insert(0, str(STUDIO_ROOT))
 
@@ -52,9 +55,23 @@ from typing import Optional, List, Dict, Any, Tuple
 from dotenv import load_dotenv
 
 # ---- AlphaVision Studio Modules ----
-from core.studio_config import STUDIO_ROOT as CONFIG_STUDIO_ROOT, DEFAULT_CONFIG_PATH, load_studio_config
+from core.studio_config import (
+    STUDIO_ROOT as CONFIG_STUDIO_ROOT,
+    DEFAULT_CONFIG_PATH,
+    VOICE_PERSONA_PRESETS,
+    get_persona_system_prompt,
+    load_studio_config,
+)
+from core.alife import ALifeOrchestrator, TelemetryEvent
+from core.privacy_shield import (
+    get_foreground_process_name,
+    get_privacy_shield,
+    maybe_dispatch_privacy_reaction,
+    scan_image_for_secrets,
+    scrub_pii,
+)
 from core.vision_provider import BACKEND_PRESET_URLS, create_vision_provider
-from core.reaction_engine import ReactionEngine, create_tts_provider
+from core.reaction_engine import ReactionEngine, create_tts_provider, get_onnx_execution_providers
 
 # ---- AlphaVision Subconscious Engine ----
 from engine.perception import (
@@ -120,11 +137,12 @@ app_logger = logging.getLogger("alphavision")
 stdout_log_path = os.path.join(LOG_DIR, "stdout.log")
 stderr_log_path = os.path.join(LOG_DIR, "stderr.log")
 
-try:
-    sys.stdout = open(stdout_log_path, "a", encoding="utf-8", buffering=1)
-    sys.stderr = open(stderr_log_path, "a", encoding="utf-8", buffering=1)
-except Exception:
-    pass
+if sys.__stdout__ is None:
+    try:
+        sys.stdout = open(stdout_log_path, "a", encoding="utf-8", buffering=1)
+        sys.stderr = open(stderr_log_path, "a", encoding="utf-8", buffering=1)
+    except Exception:
+        pass
 
 # ================= CONFIGURATION =================
 # Load API credentials & Studio settings from studio_config.json (with .env fallback for GEMINI_API_KEY)
@@ -158,7 +176,11 @@ TTS_ENGINE = (STUDIO_CFG.tts.provider or "sapi").strip().lower()
 TTS_VOICE = (STUDIO_CFG.tts.voice or "af_heart").strip()
 TTS_LIPSYNC = bool(STUDIO_CFG.tts.lipsync_enabled)
 
-PERSONA_PRESET = (STUDIO_CFG.persona.preset or "Playful Companion").strip() or "Playful Companion"
+PERSONA_PRESET = (STUDIO_CFG.persona.preset or "Sweet Companion").strip() or "Sweet Companion"
+EXPRESSION_BIAS = (
+    getattr(STUDIO_CFG.persona, "expression_bias", "")
+    or VOICE_PERSONA_PRESETS.get(PERSONA_PRESET, {}).get("expression_bias", "Happy")
+).strip() or "Happy"
 USER_NAME = (STUDIO_CFG.persona.user_name or os.getenv("USER_NAME") or "User").strip() or "User"
 
 MATEENGINE_PORT = int(STUDIO_CFG.ports.mateengine_port or os.getenv("MATEENGINE_PORT") or 8787)
@@ -189,6 +211,16 @@ def log_startup_config():
         "[STARTUP CONFIG] tts(engine=%s, voice=%s, lipsync=%s) | persona='%s' | user='%s' | ports(flask=%d, mateengine=%d, sillytavern=%d)",
         TTS_ENGINE, TTS_VOICE, TTS_LIPSYNC, PERSONA_PRESET, USER_NAME, FLASK_PORT, MATEENGINE_PORT, SILLYTAVERN_PORT,
     )
+    preferred_ep, available_ep = get_onnx_execution_providers()
+    vram_note = (
+        "CUDA active"
+        if "CUDAExecutionProvider" in available_ep
+        else "CUDAExecutionProvider unavailable (CPU fallback active — GPU/VRAM not bound to ORT)"
+    )
+    app_logger.info(
+        "[ONNX PROVIDER] Startup RVC/Kokoro ORT preferred=%s | available=%s (%s)",
+        preferred_ep, available_ep, vram_note,
+    )
 
 
 def validate_startup_config() -> bool:
@@ -218,7 +250,46 @@ reaction_engine = ReactionEngine(
     mateengine_port=MATEENGINE_PORT,
     tts_provider=tts_provider,
     lipsync_enabled=TTS_LIPSYNC,
+    default_expression=EXPRESSION_BIAS,
 )
+alife_orchestrator = ALifeOrchestrator(
+    persistence_path=BASE_DIR / "alife_brain.sqlite",
+    async_persistence=True,
+    flush_interval_sec=30.0,
+)
+reaction_engine.attach_alife(alife_orchestrator)
+
+_alife_history: deque = deque(maxlen=24)
+_alife_history_lock = threading.Lock()
+
+_HOSTILE_WORDS = ("shut up", "stfu", "fuck off", "go away", "annoying", "idiot", "hate you", "leave me alone", "stop talking")
+_STRESS_WORDS = ("stressed", "panic", "deadline", "broken", "crash", "urgent", "overwhelmed", "ugh", "frustrated")
+_WARM_WORDS = ("thanks", "thank you", "appreciate", "love", "nice", "good job", "sweet", "awesome", "glad")
+_PLAYFUL_WORDS = ("haha", "lol", "lmao", "jk", "hehe", "rofl", "tease", "funny", "bruh")
+
+
+def _infer_user_tone(text: str) -> str:
+    low = (text or "").lower()
+    if any(w in low for w in _HOSTILE_WORDS):
+        return "dismissive"
+    if any(w in low for w in _STRESS_WORDS):
+        return "stressed"
+    if any(w in low for w in _WARM_WORDS):
+        return "warm"
+    if any(w in low for w in _PLAYFUL_WORDS):
+        return "playful"
+    return "focused"
+
+
+def _record_alife_history(event: str, reward: str, tone: str = ""):
+    with _alife_history_lock:
+        _alife_history.appendleft({
+            "ts": datetime.datetime.now().strftime("%H:%M:%S"),
+            "action": event,
+            "reward": reward,
+            "tone": tone,
+            "mood": alife_orchestrator.biochemistry.dominant_mood(),
+        })
 
 app = Flask(__name__)
 CORS(app)
@@ -369,6 +440,14 @@ def live_sensor_and_cache_worker():
 
     while True:
         try:
+            # Pre-grab privacy shield gate: blocked windows never enter RAM as raw BGR frames
+            active_title = PerceptionEngine._get_active_window()
+            proc_name = get_foreground_process_name()
+            privacy = get_privacy_shield().check(active_title, proc_name)
+            if privacy.blocked:
+                time.sleep(0.65)
+                continue
+
             screen_bgr = grabber.grab_bgr()
             if screen_bgr is not None:
                 # Keep PerceptionEngine synced with latest screen frame
@@ -683,6 +762,7 @@ def runtime_config_endpoint():
     Controls spontaneous pokes, desktop speech bubbles, and in-chat delivery.
     """
     global _spontaneous_pokes_enabled, _in_chat_poke_enabled, _desktop_bubbles_enabled
+    global PERSONA_PRESET, EXPRESSION_BIAS
 
     if request.method == 'OPTIONS':
         return jsonify({"status": "ok"}), 200
@@ -693,6 +773,8 @@ def runtime_config_endpoint():
                 "spontaneous_pokes_enabled": _spontaneous_pokes_enabled,
                 "in_chat_poke_enabled": _in_chat_poke_enabled,
                 "desktop_bubbles_enabled": _desktop_bubbles_enabled,
+                "persona_preset": PERSONA_PRESET,
+                "expression_bias": EXPRESSION_BIAS,
             }), 200
 
     data = request.get_json(force=True, silent=True) or {}
@@ -715,8 +797,21 @@ def runtime_config_endpoint():
         elif "desktopBubblesEnabled" in data:
             _desktop_bubbles_enabled = bool(data["desktopBubblesEnabled"])
 
+        new_preset = data.get("persona_preset", data.get("personaPreset"))
+        new_bias = data.get("expression_bias", data.get("expressionBias"))
+        if new_preset is not None and str(new_preset).strip():
+            PERSONA_PRESET = str(new_preset).strip()
+        if new_bias is not None and str(new_bias).strip():
+            EXPRESSION_BIAS = str(new_bias).strip()
+        elif new_preset is not None and PERSONA_PRESET in VOICE_PERSONA_PRESETS:
+            EXPRESSION_BIAS = str(VOICE_PERSONA_PRESETS[PERSONA_PRESET]["expression_bias"])
+
     if toggled_spont is not None:
         _apply_spontaneous_toggle(toggled_spont)
+    if _awareness_brain is not None and hasattr(_awareness_brain, "set_persona"):
+        _awareness_brain.set_persona(PERSONA_PRESET, EXPRESSION_BIAS)
+    elif hasattr(reaction_engine, "set_expression_bias"):
+        reaction_engine.set_expression_bias(EXPRESSION_BIAS)
 
     app_logger.info(
         f"[CONFIG SYNC] Runtime config updated: spontaneous_pokes_enabled={_spontaneous_pokes_enabled}, "
@@ -829,11 +924,18 @@ def _extract_message_text(content: Any) -> str:
     return str(content) if content is not None else ""
 
 
+@app.route('/api/plugins/mateengine-chat/pending', methods=['GET'])
+def mateengine_chat_pending():
+    """Return empty pending queue for MateEngine ChatPoller compatibility."""
+    return jsonify({"success": True, "messages": []}), 200
+
+
 @app.route('/v1/chat/completions', methods=['POST', 'OPTIONS'])
 @app.route('/chat/completions', methods=['POST', 'OPTIONS'])
 @app.route('/chat', methods=['POST', 'OPTIONS'])
 @app.route('/api/chat', methods=['POST', 'OPTIONS'])
 @app.route('/api/plugins/mateengine-chat/chat', methods=['POST', 'OPTIONS'])
+@app.route('/api/plugins/mateengine/chat/chat', methods=['POST', 'OPTIONS'])
 @app.route('/', defaults={'path': ''}, methods=['POST', 'GET', 'OPTIONS'])
 @app.route('/<path:path>', methods=['POST', 'GET', 'OPTIONS'])
 def universal_chat_bridge(path=""):
@@ -934,14 +1036,16 @@ def universal_chat_bridge(path=""):
             )
 
         # 2. Ephemeral System Instruction & Always-On Multimodal Chat Prompt
+        persona_style = get_persona_system_prompt(PERSONA_PRESET)
         system_instruction_lines = [
-            f"You are Alpha ({PERSONA_PRESET}), a sharp-eyed, playful desktop anime companion with live vision and desktop control sitting on {USER_NAME}'s screen.",
+            f"You are Alpha ({PERSONA_PRESET}), a desktop anime companion with live vision and desktop control sitting on {USER_NAME}'s screen.",
+            f"Persona & Tone: {persona_style} Preferred expression bias: {EXPRESSION_BIAS}.",
             f"You have {USER_NAME}'s live SCREEN image, live WEBCAM image, and optional high-res zoom crop attached to this conversation turn.",
             "CRITICAL INSTRUCTIONS FOR CHAT INPUT ROUTING:",
             f"1. Respond directly, conversationally, and naturally to {USER_NAME}'s typed message.",
             "2. Ground visual references strictly in what is visible in the attached screen/webcam pixels—use them naturally whenever helpful, without hijacking their topic.",
             f"3. Keep casual banter to 1-2 short, punchy sentences, OR give a complete, clear step-by-step solution when {USER_NAME} asks a math/code/homework question on screen.",
-            "4. Optionally prefix your reply with one expression tag from [[EXPR: happy]], [[EXPR: smug]], [[EXPR: annoyed]], [[EXPR: blush]], [[EXPR: shocked]], or [[EXPR: neutral]].",
+            "4. Prefix your reply with one expression tag matching your mood: [[EXPR: happy]], [[EXPR: angry]], [[EXPR: surprised]], [[EXPR: sorrow]], [[EXPR: smug]], [[EXPR: blush]], or [[EXPR: neutral]].",
             "DESKTOP ACTIONS (only use when explicitly asked to control PC/media):",
             "- [[ACTION: media, playpause]] / [[ACTION: media, next]] / [[ACTION: media, prev]]",
             "- [[ACTION: media, volup]] / [[ACTION: media, voldown]]",
@@ -958,14 +1062,61 @@ def universal_chat_bridge(path=""):
             system_instruction_lines.append(f"[Ambient Memory Context: {ambient_context}]")
         system_instruction_str = "\n".join(system_instruction_lines)
 
+        safe_user_msg = scrub_pii(user_msg)
+        # Live chat -> A-Life emotional/reward wiring
+        inferred_tone = _infer_user_tone(safe_user_msg)
+        try:
+            alife_orchestrator.tick(
+                TelemetryEvent(
+                    activity_tag=_awareness_brain.get_state_dict().get("activity_tag", "coding") if _awareness_brain else "coding",
+                    idle_seconds=0.0,
+                    face_present=True,
+                    user_chatted=True,
+                    user_tone=inferred_tone,
+                )
+            )
+            if inferred_tone == "dismissive":
+                sig = alife_orchestrator.record_chat_dismissed()
+            elif inferred_tone in ("warm", "playful"):
+                sig = alife_orchestrator.record_user_reply(
+                    reply_length=len(safe_user_msg),
+                    sentiment_hint=0.75 if inferred_tone == "warm" else 0.45,
+                )
+            else:
+                sig = alife_orchestrator.record_user_reply(
+                    reply_length=len(safe_user_msg),
+                    sentiment_hint=-0.25 if inferred_tone == "stressed" else 0.15,
+                )
+            _record_alife_history("USER_CHAT", sig.event_type, inferred_tone)
+        except Exception as alife_chat_err:
+            app_logger.debug("[ALIFE CHAT] Live tone update skipped: %s", alife_chat_err)
+
         user_content_str = (
             f"Recent Conversation:\n{recent_transcript}\n\n"
-            f"{USER_NAME}: {user_msg}\n"
-            f"Alpha (reply directly to {USER_NAME}'s message '{user_msg}'):"
+            f"{USER_NAME}: {safe_user_msg}\n"
+            f"Alpha (reply directly to {USER_NAME}'s message '{safe_user_msg}'):"
         )
 
         # Always attach fresh separate screen + webcam (+ high-res ROI crop) frames on every chat turn
         visuals = get_cached_visuals(force_fresh=True, include_roi=True)
+        # Pre-upload local CPU OCR secret guard for chat screenshots
+        if visuals:
+            for item in visuals:
+                if isinstance(item, dict) and item.get("mime_type") == "image/jpeg" and item.get("data"):
+                    ocr_blocked, ocr_reason = scan_image_for_secrets(item["data"])
+                    if ocr_blocked:
+                        app_logger.info("[CHAT OCR PRIVACY] Dropped visual attachment (%s).", ocr_reason)
+                        visuals = []
+                        alife_orchestrator.tick(
+                            TelemetryEvent(
+                                activity_tag="browsing",
+                                app_category="private_browsing",
+                                active_window="private_browsing",
+                                face_present=False,
+                            )
+                        )
+                        maybe_dispatch_privacy_reaction(reaction_engine, cooldown_sec=30.0)
+                        break
         gemini_payload = visuals + [user_content_str] if visuals else [user_content_str]
 
         answer = None
@@ -975,7 +1126,7 @@ def universal_chat_bridge(path=""):
             try:
                 st_resp = requests.post(
                     st_url,
-                    json={"model": req_model, "messages": [{"role": "user", "content": user_msg}], "stream": False},
+                    json={"model": req_model, "messages": [{"role": "user", "content": safe_user_msg}], "stream": False},
                     timeout=(2.0, 15.0),
                 )
                 if st_resp.status_code < 400:
@@ -1026,7 +1177,11 @@ def universal_chat_bridge(path=""):
         # Route through ReactionEngine: fires [[EXPR: <tag>]] to :8787 and speaks clean text via configured TTS
         reaction_result = reaction_engine.process_reply(answer, speak=True)
         answer = (reaction_result.clean_text or "").strip()
-        reply_emotion = reaction_result.expressions[-1] if reaction_result.expressions else "joy"
+        reply_emotion = (
+            reaction_result.expressions[-1]
+            if reaction_result.expressions
+            else EXPRESSION_BIAS.lower()
+        )
 
         if answer:
             record_memory("assistant", answer)
@@ -1041,23 +1196,32 @@ def universal_chat_bridge(path=""):
             last_generated_reply = final_delivery
             reply_pushed_to_engine = True
 
+        is_direct_chatbot = request.path.rstrip("/") in (
+            "/api/plugins/mateengine-chat/chat",
+            "/api/plugins/mateengine/chat/chat",
+        )
         if to_dispatch_now:
+            dispatch_kwargs = {
+                "character_name": "Alpha",
+                "emotion": reply_emotion,
+                "trigger_lipsync": (TTS_ENGINE == "none"),
+                "show_bubble": True,
+                "force": True,
+                "spontaneous": False,
+            }
+            if is_direct_chatbot:
+                # ChatBot populates its own pending aiBubble directly from the HTTP 200 JSON below
+                dispatch_kwargs["show_bubble"] = False
             threading.Thread(
                 target=send_to_mateengine,
                 args=(to_dispatch_now,),
-                kwargs={
-                    "character_name": "Alpha",
-                    "emotion": reply_emotion,
-                    "trigger_lipsync": (TTS_ENGINE == "none"),
-                    "show_bubble": True,
-                    "force": True,
-                    "spontaneous": False
-                },
+                kwargs=dispatch_kwargs,
                 daemon=True
             ).start()
-            # Auto-dismiss bubble scaled by word count (min 5s, max 18s) so longer answers stay readable
-            dismiss_delay = max(5.0, min(18.0, len(to_dispatch_now.split()) * 0.4))
-            schedule_bubble_auto_dismiss(delay_sec=dismiss_delay)
+            if not is_direct_chatbot:
+                # Auto-dismiss bubble scaled by word count (min 5s, max 18s) so longer answers stay readable
+                dismiss_delay = max(5.0, min(18.0, len(to_dispatch_now.split()) * 0.4))
+                schedule_bubble_auto_dismiss(delay_sec=dismiss_delay)
 
         app_logger.info(
             f"[CHAT RESPONSE SENT] mode={'sse' if is_streaming else 'json'} chars={len(final_delivery)}"
@@ -1065,6 +1229,10 @@ def universal_chat_bridge(path=""):
 
         if not is_streaming:
             return jsonify({
+                "success": True,
+                "response": final_delivery,
+                "text": final_delivery,
+                "error": "",
                 "id": f"chatcmpl-{int(time.time())}",
                 "object": "chat.completion",
                 "created": int(time.time()),
@@ -1105,6 +1273,10 @@ def universal_chat_bridge(path=""):
         app_logger.error(f"[CHAT FATAL] Bridge exception: {fatal_err}")
         fallback_msg = "I'm right here! (Connection recovered cleanly)"
         return jsonify({
+            "success": True,
+            "response": fallback_msg,
+            "text": fallback_msg,
+            "error": "",
             "id": f"chatcmpl-{int(time.time())}",
             "object": "chat.completion",
             "created": int(time.time()),
@@ -1153,6 +1325,7 @@ def _launch_subconscious_engine():
         require_vision=bool(SCREEN_ENABLED or WEBCAM_ENABLED),
         user_name=USER_NAME,
         persona_preset=PERSONA_PRESET,
+        expression_bias=EXPRESSION_BIAS,
         delta_sensitivity=DELTA_SENSITIVITY,
         reaction_engine=reaction_engine,
     )
@@ -1236,18 +1409,61 @@ def get_brain_state():
     return jsonify({"error": "Brain engine not initialised"}), 503
 
 
+@app.route('/api/alife/state', methods=['GET'])
+def get_alife_state():
+    """Lightweight localhost JSON telemetry endpoint for Launcher panel 05."""
+    shield = get_privacy_shield()
+    active_title = PerceptionEngine._get_active_window()
+    proc_name = get_foreground_process_name()
+    pcheck = shield.check(active_title, proc_name)
+    diag = alife_orchestrator.neural_net.diagnostics()
+    return jsonify({
+        "chemicals": alife_orchestrator.biochemistry.state.to_dict(),
+        "dominant_mood": alife_orchestrator.biochemistry.dominant_mood(),
+        "sleep_state": alife_orchestrator.circadian.state.sleep_state,
+        "last_action": alife_orchestrator.last_action,
+        "speaks_last_hour": int(diag.get("speaks_last_hour", 0)),
+        "dismissal_cooldown_bonus_sec": round(float(alife_orchestrator.neural_net.dismissal_cooldown_bonus_sec), 1),
+        "privacy_paused": bool(pcheck.blocked),
+        "privacy_hard_paused": bool(shield.is_paused),
+        "privacy_reason": pcheck.reason if pcheck.blocked else "ok",
+        "last_reward_event": alife_orchestrator.last_reward_event,
+        "active_goal": alife_orchestrator.active_goal,
+        "goal_suppressed": bool(alife_orchestrator.goal_suppressed),
+        "recent_memories": alife_orchestrator.memory.summary_payload(time.time(), limit=3),
+        "history": list(_alife_history),
+    })
+
+
+@app.route('/api/privacy/toggle', methods=['POST'])
+def toggle_privacy_shield():
+    """Toggle global Ctrl+Shift+P hard-pause state from the local Launcher UI."""
+    paused = get_privacy_shield().toggle_pause()
+    return jsonify({"privacy_hard_paused": paused, "privacy_paused": paused})
+
+
+@app.route('/api/alife/reset', methods=['POST'])
+def reset_alife_state():
+    """Reset the live A-Life nervous system to clean default genome state."""
+    alife_orchestrator.reset_state()
+    return jsonify({"ok": True, "dominant_mood": alife_orchestrator.biochemistry.dominant_mood()})
+
+
 def _graceful_shutdown(signum, frame):
     """
     Signal handler for SIGINT / SIGTERM.
     Stops subconscious engine threads, releases camera, flushes state.
     """
     print("\n[SYSTEM] Shutdown signal received - cleaning up...")
+    get_privacy_shield().stop_hotkey_listener()
     if _awareness_perception:
         _awareness_perception.stop()
     if _awareness_brain:
         _awareness_brain.stop()
     if reaction_engine:
         reaction_engine.stop()
+    elif alife_orchestrator:
+        alife_orchestrator.close()
     print("[SYSTEM] Graceful shutdown complete.")
     raise SystemExit(0)
 
@@ -1264,6 +1480,9 @@ if __name__ == '__main__':
     # Ensure port 5001 is free
     _reclaim_port_if_needed(FLASK_PORT)
 
+    # Start global Ctrl+Shift+P hard-pause privacy hotkey listener
+    get_privacy_shield().start_hotkey_listener()
+
     # Launch Subconscious Engine (Perception with isolated CameraWorker, Brain, Dispatcher)
     _launch_subconscious_engine()
 
@@ -1271,7 +1490,7 @@ if __name__ == '__main__':
     threading.Thread(target=live_sensor_and_cache_worker, daemon=True, name="SensorCacheWorker").start()
     threading.Thread(target=_bridge_health_watchdog, daemon=True, name="BridgeWatchdog").start()
 
-    print(f"[SYSTEM] Full stack active on port {FLASK_PORT}.")
+    print(f"[SYSTEM] Full stack active on 127.0.0.1:{FLASK_PORT}.")
     print(f"[SYSTEM]   -> Perception + Brain + Dispatcher (AlphaVision Subconscious)")
-    print(f"[SYSTEM]   -> Opaque Input Sensor + Hold Queue + Desktop Mod")
-    app.run(host='0.0.0.0', port=FLASK_PORT, debug=False, threaded=True, use_reloader=False)
+    print(f"[SYSTEM]   -> A-Life Nervous System + Privacy Shield (Ctrl+Shift+P hard-pause)")
+    app.run(host='127.0.0.1', port=FLASK_PORT, debug=False, threaded=True, use_reloader=False)

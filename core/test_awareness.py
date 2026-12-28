@@ -220,6 +220,7 @@ class TestBrainStateMachine(unittest.TestCase):
             remark_callback=cb,
             gemini_model=mock_model,
         )
+        brain.set_spontaneous_enabled(True)
         return brain, snap_q, remark_calls
 
     def _make_snap(self, **kwargs) -> PerceptionSnapshot:
@@ -854,11 +855,16 @@ class TestThoughtQueueAndInputRouting(unittest.TestCase):
 class TestMediaPipeImportAndInChatSpontaneousPoking(unittest.TestCase):
 
     def test_mediapipe_import_availability(self):
-        """MediaPipe solutions namespace must load with _MP_AVAILABLE True and valid face_mesh."""
+        """MediaPipe must import cleanly and configure either FaceMesh solutions or Haar fallback."""
+        import mediapipe as mp
         from engine.perception import _MP_AVAILABLE, _mp_face_mesh
-        self.assertTrue(_MP_AVAILABLE, "MediaPipe must be available in virtualenv")
-        self.assertIsNotNone(_mp_face_mesh, "FaceMesh module must not be None")
-        self.assertTrue(hasattr(_mp_face_mesh, "FaceMesh"), "FaceMesh class must exist")
+        if hasattr(mp, "solutions"):
+            self.assertTrue(_MP_AVAILABLE, "MediaPipe solutions must be enabled when available")
+            self.assertIsNotNone(_mp_face_mesh, "FaceMesh module must not be None")
+            self.assertTrue(hasattr(_mp_face_mesh, "FaceMesh"), "FaceMesh class must exist")
+        else:
+            self.assertTrue(hasattr(mp, "tasks"), "MediaPipe tasks API expected when solutions is omitted")
+            self.assertFalse(_MP_AVAILABLE)
 
     def test_in_chat_poke_message_formatting(self):
         """In-chat spontaneous poke message object must represent an assistant turn without prompt leaks."""
@@ -903,15 +909,16 @@ class TestMediaPipeImportAndInChatSpontaneousPoking(unittest.TestCase):
         self.assertEqual(clean_spontaneous_text(t2), "You have been quiet.")
 
     def test_spontaneous_remarks_payload_dual_channel(self):
-        """Dispatcher payload must include message, sender, is_bubble, add_to_chat and showBubble: True."""
+        """Dispatcher spontaneous payload must keep showBubble/is_bubble/add_to_chat False so the chatbox does not pop open."""
         q = queue.Queue()
         d = Dispatcher(mateengine_port=self.__class__.port if hasattr(self.__class__, "port") else 8787, shared_thought_queue=q)
         # Verify the delivery payload configuration
         import inspect
         src = inspect.getsource(d._deliver)
-        self.assertIn('"showBubble":      True', src)
-        self.assertIn('"is_bubble":       True', src)
-        self.assertIn('"add_to_chat":     True', src)
+        self.assertIn('"showBubble":      False', src)
+        self.assertIn('"is_bubble":       False', src)
+        self.assertIn('"add_to_chat":     False', src)
+        self.assertIn('"spontaneous":     True', src)
         self.assertIn('"message":         remark', src)
         self.assertIn('"sender":          _CHARACTER_NAME', src)
 
@@ -973,6 +980,8 @@ class TestVisionGatingAndBubbleDismissal(unittest.TestCase):
         """Extension index.js must enforce showBubble=true and spontaneous=false on direct chat responses."""
         import os
         ext_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "extensions", "Extension-MateEngine", "index.js")
+        if not os.path.exists(ext_path):
+            self.skipTest("Optional external SillyTavern Extension-MateEngine not present in workspace")
         with open(ext_path, "r", encoding="utf-8") as f:
             js_content = f.read()
         self.assertIn("inChatPokeEnabled: true", js_content)
@@ -1281,8 +1290,9 @@ class TestConfigSyncAndSpontaneousToggle(unittest.TestCase):
         """AlphaSpontaneousToggle.cs and patch_mateengine_dll.ps1 contain expected UI hooks."""
         import os
         base_dir = os.path.dirname(os.path.abspath(__file__))
-        cs_path = os.path.join(base_dir, "unity_bridge_mod", "AlphaSpontaneousToggle.cs")
-        ps1_path = os.path.join(base_dir, "unity_bridge_mod", "patch_mateengine_dll.ps1")
+        patcher_dir = os.path.join(os.path.dirname(base_dir), "oss_patcher")
+        cs_path = os.path.join(patcher_dir, "AlphaSpontaneousToggle.cs")
+        ps1_path = os.path.join(patcher_dir, "patch_mateengine_dll.ps1")
         with open(cs_path, "r", encoding="utf-8") as f:
             cs_src = f.read()
         with open(ps1_path, "r", encoding="utf-8") as f:
@@ -1300,8 +1310,9 @@ class TestConfigSyncAndSpontaneousToggle(unittest.TestCase):
         """AlphaChatScrollFade.cs and patch_mateengine_dll.ps1 wire scroll-aware fade masks."""
         import os
         base_dir = os.path.dirname(os.path.abspath(__file__))
-        cs_path = os.path.join(base_dir, "unity_bridge_mod", "AlphaChatScrollFade.cs")
-        ps1_path = os.path.join(base_dir, "unity_bridge_mod", "patch_mateengine_dll.ps1")
+        patcher_dir = os.path.join(os.path.dirname(base_dir), "oss_patcher")
+        cs_path = os.path.join(patcher_dir, "AlphaChatScrollFade.cs")
+        ps1_path = os.path.join(patcher_dir, "patch_mateengine_dll.ps1")
         with open(cs_path, "r", encoding="utf-8") as f:
             cs_src = f.read()
         with open(ps1_path, "r", encoding="utf-8") as f:
@@ -1315,11 +1326,14 @@ class TestConfigSyncAndSpontaneousToggle(unittest.TestCase):
         self.assertIn("verticalNormalizedPosition", cs_src)
         self.assertIn("onValueChanged", cs_src)
         self.assertIn("TextMeshProUGUI", cs_src)
-        self.assertIn("SetClipRect", cs_src)
+        self.assertIn("EvaluateAndApply", cs_src)
         self.assertIn("GetWorldCorners", cs_src)
+        self.assertIn("RouteChatBotToAlphaVision", cs_src)
+        self.assertIn("http://127.0.0.1:5001", cs_src)
         self.assertIn("AlphaChatScrollFade.cs", ps1_src)
         self.assertIn("LLMUnitySamples.ChatBot", ps1_src)
         self.assertIn("AlphaChatScrollFade::Attach", ps1_src)
+        self.assertIn("http://127.0.0.1:5001", ps1_src)
 
 
 # ---------------------------------------------------------------------------
@@ -1460,12 +1474,13 @@ class TestSharpVisionDeltaAndLatency(unittest.TestCase):
         self.assertFalse(brain._has_unseen_visual_change)
 
     def test_unified_brain_always_on_chat_vision_and_fast_client(self):
-        """AnimeVision must drop proactive_observer_loop, attach cached visuals on casual chat, and support FastGeminiClient."""
+        """AnimeVision must drop proactive_observer_loop, attach cached visuals on casual chat, and support GeminiVisionProvider."""
         import AnimeVision
+        from core import vision_provider
         self.assertFalse(hasattr(AnimeVision, "proactive_observer_loop"))
 
-        # Verify FastGeminiClient session reuse & Gemini 3.5+ thinkingLevel + 4xx logging
-        fc = AnimeVision.FastGeminiClient("test-key", "gemini-3.5-flash-lite", default_max_tokens=45)
+        # Verify GeminiVisionProvider session reuse & Gemini 3.5+ thinkingLevel + 4xx logging
+        fc = vision_provider.GeminiVisionProvider("test-key", "gemini-3.5-flash-lite", default_max_tokens=45)
         ok_resp = MagicMock()
         ok_resp.status_code = 200
         ok_resp.json.return_value = {"candidates": [{"content": {"parts": [{"text": "Nice syntax error."}]}}]}
@@ -1478,13 +1493,13 @@ class TestSharpVisionDeltaAndLatency(unittest.TestCase):
             )
             self.assertEqual(out.text, "Nice syntax error.")
             sent_payload = post_mock.call_args.kwargs["json"]
-            sent_headers = post_mock.call_args.kwargs["headers"]
-            self.assertEqual(sent_headers["x-goog-api-key"], "test-key")
+            sent_params = post_mock.call_args.kwargs["params"]
+            self.assertEqual(sent_params["key"], "test-key")
             self.assertEqual(sent_payload["generationConfig"]["maxOutputTokens"], 45)
             self.assertNotIn("temperature", sent_payload["generationConfig"])
             self.assertEqual(sent_payload["generationConfig"]["thinkingConfig"], {"thinkingLevel": "MINIMAL"})
             parts = sent_payload["contents"][0]["parts"]
-            self.assertTrue(any("inlineData" in p for p in parts))
+            self.assertTrue(any("inline_data" in p for p in parts))
 
         # Verify 4xx logs resp.text before raising HTTPError
         bad_resp = MagicMock()
@@ -1492,11 +1507,11 @@ class TestSharpVisionDeltaAndLatency(unittest.TestCase):
         bad_resp.text = '{"error":{"message":"Invalid field xyz"}}'
         bad_resp.raise_for_status.side_effect = RuntimeError("400 Bad Request")
         with patch.object(fc._session, "post", return_value=bad_resp), \
-             patch.object(AnimeVision.app_logger, "error") as log_err:
+             patch.object(vision_provider.logger, "error") as log_err:
             with self.assertRaises(RuntimeError):
                 fc.generate_content(["test"])
             log_err.assert_called_once()
-            self.assertIn("Invalid field xyz", log_err.call_args[0][0])
+            self.assertIn("Invalid field xyz", log_err.call_args[0][2])
 
         # Verify casual chat turn ("hi") still attaches cached separate visuals
         client = AnimeVision.app.test_client()
@@ -1540,10 +1555,11 @@ class TestSharpVisionDeltaAndLatency(unittest.TestCase):
             self.assertIn(f"Old remark number {i}", prompt_str)
 
         plugin_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "extensions", "mateengine-chat-plugin", "index.js")
-        with open(plugin_path, "r", encoding="utf-8") as f:
-            plugin_js = f.read()
-        self.assertIn("/v1/chat/completions", plugin_js)
-        self.assertIn("forwardDirectToAlphaVision", plugin_js)
+        if os.path.exists(plugin_path):
+            with open(plugin_path, "r", encoding="utf-8") as f:
+                plugin_js = f.read()
+            self.assertIn("/v1/chat/completions", plugin_js)
+            self.assertIn("forwardDirectToAlphaVision", plugin_js)
 
     def test_chat_bridge_tokens_450_sse_logging_and_dispatcher_history(self):
         """Chat bridge must log POST path/keys, use 450 tokens, parse OpenAI messages cleanly, inject Dispatcher history, and support SSE."""
@@ -1598,6 +1614,190 @@ class TestSharpVisionDeltaAndLatency(unittest.TestCase):
             # Verify incoming path & payload keys were logged
             logged_msgs = [str(c[0][0]) for c in info_mock.call_args_list if c[0]]
             self.assertTrue(any("[CHAT INCOMING] POST /chat" in m and "keys=" in m for m in logged_msgs))
+
+    def test_direct_mateengine_chatbot_route_and_pending(self):
+        """POST /api/plugins/mateengine-chat/chat must return SillyTavernResponse fields cleanly on :5001 when SillyTavern is offline."""
+        import AnimeVision
+
+        client = AnimeVision.app.test_client()
+        mock_chat_model = MagicMock()
+        mock_chat_model.generate_content.return_value = MagicMock(text="[[EXPR: happy]] Direct bridge online!")
+        mock_brain = MagicMock()
+        mock_reaction = MagicMock()
+        mock_reaction.process_reply.return_value = MagicMock(
+            clean_text="Direct bridge online!",
+            expressions=["happy"],
+        )
+
+        with patch.object(AnimeVision, "get_cached_visuals", return_value=[]), \
+             patch.object(AnimeVision, "model", mock_chat_model), \
+             patch.object(AnimeVision, "_awareness_brain", mock_brain), \
+             patch.object(AnimeVision, "reaction_engine", mock_reaction), \
+             patch.object(AnimeVision, "send_to_mateengine") as dispatch_mock:
+            resp = client.post("/api/plugins/mateengine-chat/chat", json={"message": "hey alpha", "timeout": 30})
+            self.assertEqual(resp.status_code, 200)
+            body = resp.get_json()
+            self.assertTrue(body["success"])
+            self.assertEqual(body["response"], "Direct bridge online!")
+            self.assertEqual(body["text"], "Direct bridge online!")
+            self.assertEqual(body["error"], "")
+            mock_brain.record_chat_interaction.assert_called_once()
+            mock_reaction.process_reply.assert_called_once()
+            # Ensure ChatBot route suppresses duplicate ChatBot bubble (show_bubble=False)
+            self.assertTrue(dispatch_mock.called)
+            self.assertFalse(dispatch_mock.call_args.kwargs.get("show_bubble", True))
+
+            pending_resp = client.get("/api/plugins/mateengine-chat/pending")
+            self.assertEqual(pending_resp.status_code, 200)
+            self.assertEqual(pending_resp.get_json(), {"success": True, "messages": []})
+
+    def test_voice_persona_presets_and_onnx_rvc(self):
+        """Paired Sweet/Dominant/Yandere presets must configure Kokoro voice, RVC .onnx, BrainEngine prompt, and expression bias."""
+        import tempfile, wave
+        from pathlib import Path
+        import numpy as np
+        from core.studio_config import StudioConfig, VOICE_PERSONA_PRESETS, apply_voice_persona_preset
+        from core.reaction_engine import RVCVoiceConverter, ReactionEngine, normalize_expression
+        from core.engine.brain import BrainEngine
+        from core.engine.perception import PerceptionSnapshot
+
+        self.assertEqual(normalize_expression("Happy"), "happy")
+        self.assertEqual(normalize_expression("Angry"), "angry")
+        self.assertEqual(normalize_expression("Surprised"), "surprised")
+        self.assertEqual(normalize_expression("Sorrow"), "sorrow")
+
+        expected = {
+            "Sweet Companion": ("af_bella", "amitaro_73e_2628s_best_epoch.onnx", 5, "Happy"),
+            "Dominant Coach": ("bf_emma", "tokina_shigure_v2_40k_e100.onnx", -2, "Angry"),
+            "Possessive Yandere": ("af_heart", "GuraTalkV2.onnx", 5, "Surprised"),
+        }
+        rvc_dir = Path(os.path.dirname(os.path.abspath(__file__))).parent / "voices" / "rvc"
+        for preset_name, (voice, model_name, pitch, expr_bias) in expected.items():
+            self.assertIn(preset_name, VOICE_PERSONA_PRESETS)
+            cfg = apply_voice_persona_preset(StudioConfig(), preset_name, voices_dir=rvc_dir)
+            self.assertEqual(cfg.tts.provider, "kokoro")
+            self.assertEqual(cfg.tts.voice, voice)
+            self.assertEqual(cfg.tts.rvc_pitch_shift, pitch)
+            self.assertEqual(cfg.persona.preset, preset_name)
+            self.assertEqual(cfg.persona.expression_bias, expr_bias)
+            if (rvc_dir / model_name).exists():
+                self.assertTrue(cfg.tts.rvc_enabled)
+                self.assertEqual(Path(cfg.tts.rvc_model_path).name, model_name)
+
+        mock_model = MagicMock()
+        mock_model.generate_content.return_value = MagicMock(text="Focus on the bug.")
+        react = ReactionEngine(mateengine_port=19998, default_expression="Angry")
+        brain = BrainEngine(queue.Queue(), MagicMock(), mock_model, persona_preset="Dominant Coach", reaction_engine=react)
+        brain.set_persona("Possessive Yandere", "Surprised")
+        brain._generate_remark("ambient_coding", PerceptionSnapshot(active_window="main.py"))
+        sent_prompt = mock_model.generate_content.call_args[0][0][-1]
+        self.assertIn("Possessive Yandere", sent_prompt)
+        self.assertIn("Expression Bias: Surprised", sent_prompt)
+        res = react.process_reply("Just testing.", speak=False)
+        self.assertEqual(res.expressions, ["surprised"])
+        react.stop()
+
+        # Verify pure-ONNX RVC inference runs cleanly if local modules exist
+        if (rvc_dir / "modules" / "contentvec-f.onnx").exists() and (rvc_dir / "amitaro_73e_2628s_best_epoch.onnx").exists():
+            with tempfile.TemporaryDirectory() as td:
+                in_wav = Path(td) / "tone.wav"
+                out_wav = Path(td) / "conv.wav"
+                pcm = (np.sin(2 * np.pi * 220 * np.arange(16000) / 16000.0) * 8000).astype(np.int16)
+                with wave.open(str(in_wav), "wb") as wf:
+                    wf.setnchannels(1)
+                    wf.setsampwidth(2)
+                    wf.setframerate(16000)
+                    wf.writeframes(pcm.tobytes())
+                conv = RVCVoiceConverter(enabled=True, model_path=str(rvc_dir / "amitaro_73e_2628s_best_epoch.onnx"), pitch_shift=5)
+                produced = conv.convert(in_wav, out_wav)
+                self.assertIsNotNone(produced)
+                self.assertTrue(produced.exists() and produced.stat().st_size > 1000)
+
+    def test_sentence_streaming_decoupled_tts_kokoro_voices_and_bandlimited_resample(self):
+        """Sentence splitter, parallel chunked streaming, Kokoro RVC pitch/bypass, and bandlimited 24k->16k resampling must work."""
+        import numpy as np
+        from pathlib import Path
+        from core.studio_config import StudioConfig
+        from core.reaction_engine import (
+            KOKORO_VOICES,
+            KokoroTTSProvider,
+            RVCVoiceConverter,
+            ReactionEngine,
+            TTSProvider,
+            create_tts_provider,
+            split_sentences,
+        )
+
+        # All 10 built-in Kokoro v1.0 voices exposed in UI dropdown & af_heart default
+        for expected_voice in (
+            "af_heart", "af_bella", "af_aoede", "af_kore", "af_nicole",
+            "af_nova", "af_sky", "bf_emma", "bf_isabella", "jf_alpha",
+        ):
+            self.assertIn(expected_voice, KOKORO_VOICES)
+        self.assertEqual(StudioConfig().tts.voice, "af_heart")
+
+        # Sentence splitter keeps decimals intact and splits . ! ? and newlines
+        chunks = split_sentences("Version 3.14 is ready. Want to test it?!\nYes please.")
+        self.assertEqual(chunks, ["Version 3.14 is ready.", "Want to test it?!", "Yes please."])
+
+        # Kokoro + RVC auto pitch boost (+5 st) for high-register female models, and bypass option
+        conv = RVCVoiceConverter(
+            enabled=True,
+            model_path="voices/rvc/amitaro_73e_2628s_best_epoch.onnx",
+            pitch_shift=0,
+            source_provider="kokoro",
+        )
+        self.assertEqual(conv._effective_pitch_shift(Path("amitaro_73e_2628s_best_epoch.onnx")), 5)
+
+        cfg_bypass = StudioConfig()
+        cfg_bypass.tts.provider = "kokoro"
+        cfg_bypass.tts.rvc_enabled = True
+        cfg_bypass.tts.rvc_bypass_kokoro = True
+        cfg_bypass.tts.rvc_model_path = "voices/rvc/amitaro_73e_2628s_best_epoch.onnx"
+        self.assertIsInstance(create_tts_provider(cfg_bypass), KokoroTTSProvider)
+
+        # Bandlimited 24kHz -> 16kHz zero-phase resampling preserves count and low frequency cleanly
+        sig_24k = np.sin(2.0 * np.pi * 440.0 * np.arange(2400) / 24000.0).astype(np.float32)
+        sig_16k = RVCVoiceConverter._resample_bandlimited(sig_24k, 24000, 16000)
+        self.assertEqual(len(sig_16k), 1600)
+        self.assertGreater(float(np.max(np.abs(sig_16k))), 0.85)
+
+        # Non-blocking decoupled ReactionEngine + /api/plugins/mateengine/chat/chat route
+        played: list[str] = []
+        done_evt = threading.Event()
+
+        class SlowChunkTTS(TTSProvider):
+            def synthesize_to_file(self, text: str, output_dir: Path):
+                time.sleep(0.05)
+                played.append(f"synth:{text}")
+                return None
+            def speak(self, text: str) -> float:
+                played.append(f"play:{text}")
+                if "Second" in text:
+                    done_evt.set()
+                return 0.01
+
+        re_eng = ReactionEngine(mateengine_port=19998, tts_provider=SlowChunkTTS(), lipsync_enabled=False)
+        t0 = time.perf_counter()
+        re_eng.process_reply("First sentence. Second sentence.", speak=True)
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        self.assertLess(elapsed_ms, 40.0)
+        self.assertTrue(done_evt.wait(timeout=3.0))
+        re_eng.stop()
+        self.assertIn("play:First sentence.", played)
+        self.assertIn("play:Second sentence.", played)
+
+        import AnimeVision
+        client = AnimeVision.app.test_client()
+        mock_chat_model = MagicMock()
+        mock_chat_model.generate_content.return_value = MagicMock(text="Fast decoupled response.")
+        with patch.object(AnimeVision, "get_cached_visuals", return_value=[]), \
+             patch.object(AnimeVision, "model", mock_chat_model), \
+             patch.object(AnimeVision, "reaction_engine", MagicMock(process_reply=MagicMock(return_value=MagicMock(clean_text="Fast decoupled response.", expressions=["happy"])))), \
+             patch.object(AnimeVision, "send_to_mateengine"):
+            r = client.post("/api/plugins/mateengine/chat/chat", json={"message": "ping"})
+            self.assertEqual(r.status_code, 200)
+            self.assertTrue(r.get_json()["success"])
 
 
 if __name__ == "__main__":

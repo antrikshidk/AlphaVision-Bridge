@@ -35,7 +35,15 @@ _STUDIO_ROOT = str(Path(__file__).resolve().parent.parent.parent)
 if _STUDIO_ROOT not in sys.path:
     sys.path.insert(0, _STUDIO_ROOT)
 
+from core.privacy_shield import (
+    get_foreground_process_name,
+    get_privacy_shield,
+    maybe_dispatch_privacy_reaction,
+    scan_image_for_secrets,
+    scrub_pii,
+)
 from core.reaction_engine import parse_expression_tags
+from core.studio_config import get_persona_system_prompt, VOICE_PERSONA_PRESETS
 from engine.perception import PerceptionSnapshot, _WINDOW_TAGS, _tag_window, tag_window, enhance_low_light
 
 logger = logging.getLogger("alphavision.brain")
@@ -327,6 +335,7 @@ class BrainEngine:
         require_vision: bool = False,
         user_name: Optional[str] = None,
         persona_preset: Optional[str] = None,
+        expression_bias: Optional[str] = None,
         delta_sensitivity: float = 0.08,
         reaction_engine=None,
     ):
@@ -336,7 +345,9 @@ class BrainEngine:
         self._visual_fetcher = visual_fetcher
         self._require_vision = require_vision
         self._user_name = (user_name or os.getenv("USER_NAME") or "User").strip() or "User"
-        self._persona_preset = (persona_preset or "Playful Companion").strip() or "Playful Companion"
+        self._persona_preset = (persona_preset or "Sweet Companion").strip() or "Sweet Companion"
+        default_bias = str(VOICE_PERSONA_PRESETS.get(self._persona_preset, {}).get("expression_bias", "Happy"))
+        self._expression_bias = (expression_bias or default_bias or "Happy").strip() or "Happy"
         self._delta_sensitivity = max(0.01, float(delta_sensitivity or 0.08))
         self._screen_delta_threshold = max(1.0, 4.5 * (self._delta_sensitivity / 0.08))
         self._cam_delta_threshold = max(1.5, 8.5 * (self._delta_sensitivity / 0.08))
@@ -379,6 +390,19 @@ class BrainEngine:
         cogni.start()
         self._threads = [ingest, cogni]
         logger.info("[BRAIN] Cognitive engine online.")
+
+    def set_persona(self, preset_name: str, expression_bias: Optional[str] = None):
+        """Update active BrainEngine persona preset and MateEngine expression bias at runtime."""
+        with self._lock:
+            self._persona_preset = (preset_name or "Sweet Companion").strip() or "Sweet Companion"
+            if expression_bias is not None and str(expression_bias).strip():
+                self._expression_bias = str(expression_bias).strip()
+            else:
+                self._expression_bias = str(
+                    VOICE_PERSONA_PRESETS.get(self._persona_preset, {}).get("expression_bias", self._expression_bias)
+                )
+        if self._reaction_engine is not None and hasattr(self._reaction_engine, "set_expression_bias"):
+            self._reaction_engine.set_expression_bias(self._expression_bias)
 
     def stop(self):
         self._stop.set()
@@ -657,6 +681,8 @@ class BrainEngine:
                     set_last_ambient_poke(remark, snap.active_window)
                     if self._reaction_engine is not None:
                         exprs = list(getattr(self, "_last_generated_expressions", []) or [])
+                        if not exprs and getattr(self, "_expression_bias", ""):
+                            exprs = [self._expression_bias.lower()]
                         expr_prefix = " ".join(f"[[EXPR: {e}]]" for e in exprs)
                         reaction_payload = f"{expr_prefix} {remark}".strip() if expr_prefix else remark
                         self._reaction_engine.process_reply(reaction_payload, speak=True)
@@ -667,6 +693,37 @@ class BrainEngine:
     def _generate_remark(
         self, situation_key: str, snap: PerceptionSnapshot, **kwargs
     ) -> Optional[str]:
+        # Pre-LLM whole-bridge privacy gate (blocklist + Ctrl+Shift+P hard-pause)
+        raw_win = snap.active_window or ""
+        proc_name = get_foreground_process_name()
+        privacy = get_privacy_shield().check(raw_win, proc_name)
+        if privacy.blocked:
+            logger.info("[BRAIN PRIVACY] Gemini call skipped (%s: %s).", privacy.rule_group, privacy.reason)
+            return None
+
+        # A-Life Attention Lobe gate: Gemini only runs on SPEAK_PROACTIVE; EXPRESS_ONLY skips LLM
+        alife_prompt_tags = ""
+        if self._reaction_engine is not None and getattr(self._reaction_engine, "alife_orchestrator", None) is not None:
+            try:
+                from core.alife.perception import TelemetryEvent as _ALifeTelemetry
+
+                packet = self._reaction_engine.evaluate_alife_tick(
+                    _ALifeTelemetry.from_bridge_snapshot(snap),
+                    window_title=raw_win,
+                    process_name=proc_name,
+                )
+                if packet is not None:
+                    if not packet.get("should_call_llm", False):
+                        logger.debug(
+                            "[BRAIN ALIFE] Skipping Gemini call (action=%s, mood=%s).",
+                            packet.get("action"),
+                            packet.get("mood"),
+                        )
+                        return None
+                    alife_prompt_tags = str(packet.get("prompt_tags") or "")
+            except Exception as alife_err:
+                logger.debug("[BRAIN ALIFE] Gate evaluation skipped: %s", alife_err)
+
         template = _SITUATION_PROMPTS.get(situation_key, _SITUATION_PROMPTS["ambient_general"])
 
         # Fill template variables
@@ -677,7 +734,8 @@ class BrainEngine:
         now = time.time()
         sleep_on_cooldown = (now - self._state.last_sleep_comment_timestamp) < SLEEP_COMMENT_COOLDOWN
 
-        active_win = snap.active_window or "the active window"
+        # Scrub any local PII (Luhn cards, PAN, Aadhaar, cvv/otp/pin/password/api_key) before prompt injection
+        active_win = scrub_pii(raw_win) if raw_win else "the active window"
         fmt_vars = {
             "user_name":     self._user_name,
             "hour":          snap.hour,
@@ -696,7 +754,12 @@ class BrainEngine:
 
         persona_header = _PERSONA_HEADER.format(user_name=self._user_name)
         if self._persona_preset:
-            persona_header = f"[Persona Preset: {self._persona_preset}]\n{persona_header}"
+            style_prompt = get_persona_system_prompt(self._persona_preset)
+            bias_note = f" | Expression Bias: {self._expression_bias}" if getattr(self, "_expression_bias", "") else ""
+            persona_header = (
+                f"[Persona Preset: {self._persona_preset} | Style: {style_prompt}{bias_note}]\n"
+                f"{persona_header}"
+            )
 
         neg_clause = ""
         if sleep_on_cooldown:
@@ -715,11 +778,12 @@ class BrainEngine:
                 f"{bullets}"
             )
 
+        alife_clause = f"\n{alife_prompt_tags}" if alife_prompt_tags else ""
         prompt = (
             f"{persona_header}"
             f"SITUATION: {situation_desc}\n"
             f"USER_STATE: {self._state.user_state} | MOOD: {self._state.mood_state} | EYE_CONTACT: {snap.eye_contact}"
-            f"{neg_clause}{recent_clause}\n"
+            f"{alife_clause}{neg_clause}{recent_clause}\n"
             f"Alpha:"
         )
 
@@ -751,6 +815,30 @@ class BrainEngine:
         if self._require_vision and not image_parts:
             logger.warning("[BRAIN] Skipping spontaneous call — zero live visual frames available (no text-only bluffing).")
             return None
+
+        # Local CPU OCR pre-upload secret guard (ONLY right before Gemini upload)
+        for blob in (screen_blob, focus_crop_blob):
+            if not blob:
+                continue
+            ocr_blocked, ocr_reason = scan_image_for_secrets(blob)
+            if ocr_blocked:
+                logger.info("[BRAIN OCR PRIVACY] Blocked Gemini upload (%s).", ocr_reason)
+                if self._reaction_engine is not None and getattr(self._reaction_engine, "alife_orchestrator", None) is not None:
+                    try:
+                        from core.alife.perception import TelemetryEvent as _ALifeTelemetry
+
+                        self._reaction_engine.alife_orchestrator.tick(
+                            _ALifeTelemetry(
+                                activity_tag="browsing",
+                                app_category="private_browsing",
+                                active_window="private_browsing",
+                                face_present=False,
+                            )
+                        )
+                    except Exception:
+                        pass
+                maybe_dispatch_privacy_reaction(self._reaction_engine, cooldown_sec=30.0)
+                return None
 
         parts: List[Any] = image_parts + [prompt] if image_parts else [f"WINDOW_HINT: {active_win[:60]}\n{prompt}"]
 

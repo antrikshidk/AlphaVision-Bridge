@@ -31,6 +31,8 @@ from typing import Optional, Tuple, Dict, Any
 import cv2
 import numpy as np
 
+from core.privacy_shield import get_foreground_process_name, get_privacy_shield
+
 logger = logging.getLogger("alphavision.perception")
 
 # ---------------------------------------------------------------------------
@@ -1355,7 +1357,25 @@ class PerceptionEngine:
           - Full desktop screen (up to 1600x900, quality=85)
           - Clean webcam frame (640x480, quality=85, conditional low-light CLAHE boost)
           - Optional native-resolution 768x512 cursor/window ROI crop when small text/errors exist
+
+        Pre-capture privacy gate runs BEFORE mss/OpenCV encodes any frame.
         """
+        shield = get_privacy_shield()
+        active_title = self._get_active_window()
+        proc_name = get_foreground_process_name() if _WIN32_AVAILABLE else ""
+        privacy = shield.check(active_title, proc_name)
+        if privacy.blocked:
+            logger.debug("[PERCEPTION PRIVACY] Blocked frame capture (%s: %s).", privacy.rule_group, privacy.reason)
+            return {
+                "screen_blob": None,
+                "cam_blob": None,
+                "focus_crop_blob": None,
+                "privacy_blocked": True,
+                "privacy_reason": privacy.reason,
+                "privacy_event": privacy.telemetry_event,
+                "app_category": privacy.app_category,
+            }
+
         if cam_bgr is None:
             cam_bgr = self.get_latest_frame()
         if screen_bgr is None:
@@ -1430,7 +1450,17 @@ class PerceptionEngine:
         Thread-safe snapshot capture as a unified composite JPEG:
         Full desktop screen (1024px) with live camera Picture-in-Picture (PiP) inset
         in the bottom-right corner.
+
+        Pre-capture privacy gate runs BEFORE mss/OpenCV encodes any frame.
         """
+        privacy = get_privacy_shield().check(
+            self._get_active_window(),
+            get_foreground_process_name() if _WIN32_AVAILABLE else "",
+        )
+        if privacy.blocked:
+            logger.debug("[PERCEPTION PRIVACY] Blocked composite capture (%s: %s).", privacy.rule_group, privacy.reason)
+            return None
+
         cam_frame = self.get_latest_frame()
         screen_frame = screen_bgr if screen_bgr is not None else self.get_latest_screen_frame()
         if screen_frame is None and _WIN32_AVAILABLE:

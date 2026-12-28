@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 import requests
-from PySide6.QtCore import QThread, Qt, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtCore import QThread, QUrl, Qt, Signal
+from PySide6.QtGui import QDesktopServices, QFont
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QSlider,
     QStackedWidget,
@@ -188,11 +189,11 @@ class VoiceTestThread(QThread):
 
 
 class SetupWizardDialog(QDialog):
-    """3-step onboarding wizard for AlphaVision Studio."""
+    """3-step onboarding wizard for AlphaVision // Bridge."""
 
     def __init__(self, config: Optional[StudioConfig] = None, parent: Optional[QWidget] = None):
         super().__init__(parent)
-        self.setWindowTitle("ALPHAVISION // 3-STEP SETUP WIZARD")
+        self.setWindowTitle("AlphaVision // Bridge (MateEngine Community Mod)")
         self.resize(740, 560)
         self.config: StudioConfig = config or load_studio_config()
         self._rvc_models: List[Dict[str, str]] = list_rvc_models()
@@ -210,7 +211,7 @@ class SetupWizardDialog(QDialog):
         outer.setContentsMargins(18, 16, 18, 16)
         outer.setSpacing(12)
 
-        hdr = QLabel("ALPHAVISION STUDIO // FIRST-RUN WIZARD")
+        hdr = QLabel("ALPHAVISION // BRIDGE — FIRST-RUN WIZARD")
         hdr.setFont(QFont("Consolas", 15, QFont.Weight.Bold))
         hdr.setStyleSheet("color: #00f0ff; letter-spacing: 1px;")
         outer.addWidget(hdr)
@@ -249,10 +250,15 @@ class SetupWizardDialog(QDialog):
         btn_row1 = QHBoxLayout()
         self.detect_btn = QPushButton("Auto-Detect Paths")
         self.detect_btn.clicked.connect(self._on_auto_detect)
+        self.download_me_btn = QPushButton("Download MateEngine")
+        self.download_me_btn.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl("https://github.com/shinyflvre/Mate-Engine/releases"))
+        )
         self.patch_btn = QPushButton("Verify / Apply Bridge Patch")
         self.patch_btn.setObjectName("PatchBtn")
         self.patch_btn.clicked.connect(self._on_apply_patch)
         btn_row1.addWidget(self.detect_btn)
+        btn_row1.addWidget(self.download_me_btn)
         btn_row1.addWidget(self.patch_btn)
         f1.addRow(btn_row1)
 
@@ -453,6 +459,14 @@ class SetupWizardDialog(QDialog):
         if not me_dir:
             self.patch_log.append("[ERROR] Select your MateEngine directory first.")
             return
+        reply = QMessageBox.question(
+            self,
+            "Apply MateEngine Bridge Patch",
+            f"Patch Assembly-CSharp.dll inside:\n{me_dir}\n\nA clean .orig backup will be preserved. Proceed?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
         self.patch_btn.setEnabled(False)
         self.patch_log.append(f"[PATCH] Applying bridge patch to {me_dir}...")
         self._patch_thread = PatchWorkerThread(me_dir, dn_path)
@@ -542,7 +556,7 @@ class SetupWizardDialog(QDialog):
         self.voice_status.setStyleSheet("color: #00f0ff;")
         self.voice_status.setText("Synthesizing preview clip...")
         self._voice_thread = VoiceTestThread(
-            cfg, "AlphaVision Studio neural voice check. Ready when you are!"
+            cfg, "AlphaVision Bridge neural voice check. Ready when you are!"
         )
         self._voice_thread.test_done.connect(self._on_voice_test_done)
         self._voice_thread.start()

@@ -657,6 +657,23 @@ $rBody.OptimizeBranches()
 $rBody.OptimizeMacros()
 Write-Host "  /health and /ping routes injected into MateEngineBridge.RouteRequest."
 
+Write-Host "Step 5D: Routing MateEngine direct chat clients from :8000 to AlphaVision Bridge (:5001)..."
+foreach ($proxyTypeName in @("LLMUnitySamples.ChatBot", "SillyTavernLLMProxy", "SillyTavernChatAdapter")) {
+    $pt = $mod.Find($proxyTypeName, $true)
+    if ($null -eq $pt) { throw "$proxyTypeName not found in Assembly-CSharp.dll" }
+    $ctor = $pt.FindMethod(".ctor")
+    if ($null -eq $ctor -or -not $ctor.HasBody) { throw "$proxyTypeName..ctor not found." }
+    $rewritten = 0
+    foreach ($ins in $ctor.Body.Instructions) {
+        if ($ins.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Ldstr -and $ins.Operand -eq "http://127.0.0.1:8000") {
+            $ins.Operand = "http://127.0.0.1:5001"
+            $rewritten++
+        }
+    }
+    if ($rewritten -eq 0) { throw "Expected http://127.0.0.1:8000 literal not found in $proxyTypeName..ctor" }
+    Write-Host "  Rewrote $proxyTypeName..ctor URL to http://127.0.0.1:5001 ($rewritten literal)."
+}
+
 Write-Host "Step 6: Writing modified Assembly-CSharp.dll..."
 $mod.Write($targetDll)
 $mod.Dispose()
@@ -682,6 +699,15 @@ try {
     $hasHealth = $vr.Body.Instructions | Where-Object { $_.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Ldstr -and $_.Operand -eq "/health" } | Select-Object -First 1
     $hasPing = $vr.Body.Instructions | Where-Object { $_.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Ldstr -and $_.Operand -eq "/ping" } | Select-Object -First 1
     if (-not $hasHealth -or -not $hasPing) { throw "Verification failed: /health or /ping missing from MateEngineBridge.RouteRequest()." }
+
+    foreach ($proxyTypeName in @("LLMUnitySamples.ChatBot", "SillyTavernLLMProxy", "SillyTavernChatAdapter")) {
+        $vCtor = $verifyMod.Find($proxyTypeName, $true).FindMethod(".ctor")
+        $hasBridgeUrl = $vCtor.Body.Instructions | Where-Object { $_.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Ldstr -and $_.Operand -eq "http://127.0.0.1:5001" } | Select-Object -First 1
+        $hasOldUrl = $vCtor.Body.Instructions | Where-Object { $_.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Ldstr -and $_.Operand -eq "http://127.0.0.1:8000" } | Select-Object -First 1
+        if (-not $hasBridgeUrl -or $hasOldUrl) {
+            throw "Verification failed: $proxyTypeName..ctor still points to :8000 or is missing :5001."
+        }
+    }
 
     $badRefs = $verifyMod.GetAssemblyRefs() | Where-Object { $_.Name -match "tmp|Assembly-CSharp" }
     if ($badRefs) { throw ("Verification failed: stray assembly ref(s): " + ($badRefs.Name -join ", ")) }

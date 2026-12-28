@@ -240,9 +240,9 @@ class Dispatcher:
             "sender":          _CHARACTER_NAME,
             "emotion":         emotion,
             "triggerLipSync":  self._trigger_lipsync,
-            "showBubble":      True,
-            "is_bubble":       True,
-            "add_to_chat":     True,
+            "showBubble":      False,
+            "is_bubble":       False,
+            "add_to_chat":     False,
             "spontaneous":     True,
         }
 

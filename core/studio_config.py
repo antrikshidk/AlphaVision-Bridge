@@ -4,10 +4,131 @@ import json
 import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List, Optional
 
 STUDIO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = STUDIO_ROOT / "studio_config.json"
+
+
+VOICE_PERSONA_PRESETS: Dict[str, Dict[str, Any]] = {
+    "Sweet Companion": {
+        "short_label": "Sweet (+5 st)",
+        "timbre": "Sweet/Soft",
+        "rvc_models": [
+            "amitaro_73e_2628s_best_epoch.onnx",
+            "kikoto_kurage_v2_40k_e100.onnx",
+            "tsukuyomi_20e_1780s_best_epoch.onnx",
+        ],
+        "rvc_pitch_shift": 5,
+        "kokoro_voice": "af_bella",
+        "edge_voice": "en-US-AriaNeural",
+        "expression_bias": "Happy",
+        "persona_prompt": (
+            "Warm, gentle, affectionate companion. Sound cozy, encouraging, and softly devoted; "
+            "favor warm reactions like [[EXPR: happy]] or [[EXPR: blush]]."
+        ),
+    },
+    "Dominant Coach": {
+        "short_label": "Dominant (-2 st)",
+        "timbre": "Dominant/Mature",
+        "rvc_models": [
+            "tokina_shigure_v2_40k_e100.onnx",
+            "kikoto_mahiro_v2_40k.onnx",
+        ],
+        "rvc_pitch_shift": -2,
+        "kokoro_voice": "bf_emma",
+        "edge_voice": "en-GB-SoniaNeural",
+        "expression_bias": "Angry",
+        "persona_prompt": (
+            "Commanding, confident, sharp-tongued coach. Keep the user focused and accountable, "
+            "call out distractions or sloppy bugs directly, and favor [[EXPR: angry]] or [[EXPR: smug]]."
+        ),
+    },
+    "Possessive Yandere": {
+        "short_label": "Yandere (+5 st)",
+        "timbre": "Yandere/Playful",
+        "rvc_models": [
+            "GuraTalkV2.onnx",
+            "kikoto_kurage_v2_40k_e100.onnx",
+            "YandereASMR_150e_12750s.pth",
+        ],
+        "rvc_pitch_shift": 5,
+        "kokoro_voice": "af_heart",
+        "edge_voice": "en-US-AnaNeural",
+        "expression_bias": "Surprised",
+        "persona_prompt": (
+            "Playfully obsessive, intensely devoted companion (lighthearted PG-13 anime banter). "
+            "Notice every window change, tease them jealously when other tabs steal their focus, "
+            "and shift expressively between [[EXPR: surprised]], [[EXPR: happy]], and [[EXPR: sorrow]]."
+        ),
+    },
+}
+
+_EXTRA_PERSONA_PROMPTS: Dict[str, str] = {
+    "Playful Companion": "Sharp-eyed, witty, and playfully teasing desktop companion with dry humor.",
+    "Tsundere Dev": "Flustered, sharp-tongued developer companion who pretends not to care while fixing bugs.",
+    "Study Coach": "Focused, supportive study partner who keeps momentum steady and catches mistakes.",
+    "Unfiltered": "Candid, unvarnished, observant desktop companion with dry sarcasm and zero stiffness.",
+}
+
+
+def get_persona_system_prompt(preset_name: str) -> str:
+    """Return the behavioral system prompt text for the given persona preset."""
+    name = (preset_name or "").strip()
+    if name in VOICE_PERSONA_PRESETS:
+        return str(VOICE_PERSONA_PRESETS[name]["persona_prompt"])
+    return _EXTRA_PERSONA_PROMPTS.get(name, _EXTRA_PERSONA_PROMPTS["Playful Companion"])
+
+
+def resolve_rvc_model_for_preset(preset_name: str, voices_dir: Optional[Path] = None) -> str:
+    """Find the best local RVC model path in voices/rvc matching a VOICE_PERSONA_PRESETS entry."""
+    spec = VOICE_PERSONA_PRESETS.get(preset_name)
+    if not spec:
+        return ""
+    root = Path(voices_dir) if voices_dir else (STUDIO_ROOT / "voices" / "rvc")
+    if not root.exists():
+        return ""
+    for candidate in spec.get("rvc_models", []):
+        p = root / candidate
+        if p.is_file():
+            return str(p)
+        matches = sorted(root.rglob(candidate))
+        if matches:
+            return str(matches[0])
+    onnx_files = sorted(p for p in root.glob("*.onnx") if p.is_file())
+    return str(onnx_files[0]) if onnx_files else ""
+
+
+def apply_voice_persona_preset(
+    cfg: "StudioConfig",
+    preset_name: str,
+    voices_dir: Optional[Path] = None,
+) -> "StudioConfig":
+    """Apply a paired TTS + RVC + BrainEngine persona + MateEngine expression preset to StudioConfig."""
+    spec = VOICE_PERSONA_PRESETS.get(preset_name)
+    if spec is None:
+        cfg.persona.preset = preset_name
+        return cfg
+
+    root = Path(voices_dir) if voices_dir else (STUDIO_ROOT / "voices" / "rvc")
+    rvc_path = resolve_rvc_model_for_preset(preset_name, voices_dir=root)
+    idx_path = ""
+    if rvc_path:
+        stem = Path(rvc_path).stem.lower()
+        for idx in sorted(root.glob("*.index")):
+            if idx.stem.lower() == stem or stem.startswith(idx.stem.lower()):
+                idx_path = str(idx)
+                break
+
+    cfg.tts.provider = "kokoro"
+    cfg.tts.voice = str(spec["kokoro_voice"])
+    cfg.tts.rvc_model_path = rvc_path
+    cfg.tts.rvc_index_path = idx_path
+    cfg.tts.rvc_enabled = bool(rvc_path)
+    cfg.tts.rvc_pitch_shift = int(spec["rvc_pitch_shift"])
+    cfg.persona.preset = preset_name
+    cfg.persona.expression_bias = str(spec["expression_bias"])
+    return cfg
 
 
 @dataclass
@@ -38,7 +159,7 @@ class VisionSettings:
 @dataclass
 class TTSSettings:
     provider: str = "edge"  # edge | kokoro | openai_speech | sapi | none
-    voice: str = "en-US-AriaNeural"
+    voice: str = "af_heart"
     speed: float = 1.0
     kokoro_model_path: str = ""
     kokoro_voices_path: str = ""
@@ -46,6 +167,7 @@ class TTSSettings:
     openai_tts_model: str = "kokoro"
     lipsync_enabled: bool = True
     rvc_enabled: bool = False
+    rvc_bypass_kokoro: bool = False
     rvc_model_path: str = ""
     rvc_index_path: str = ""
     rvc_pitch_shift: int = 0
@@ -54,8 +176,9 @@ class TTSSettings:
 
 @dataclass
 class PersonaSettings:
-    preset: str = "Playful Companion"
+    preset: str = "Sweet Companion"
     user_name: str = "User"
+    expression_bias: str = "Happy"
 
 
 @dataclass
