@@ -1449,6 +1449,15 @@ def reset_alife_state():
     return jsonify({"ok": True, "dominant_mood": alife_orchestrator.biochemistry.dominant_mood()})
 
 
+@app.route('/graph', methods=['GET'])
+def serve_node_graph():
+    """Serve the self-contained ComfyUI-style interactive A-Life node graph."""
+    graph_path = STUDIO_ROOT / "ui" / "graph" / "index.html"
+    if not graph_path.exists():
+        return jsonify({"error": "ui/graph/index.html not found"}), 404
+    return Response(graph_path.read_text(encoding="utf-8"), mimetype="text/html")
+
+
 def _graceful_shutdown(signum, frame):
     """
     Signal handler for SIGINT / SIGTERM.

@@ -1,0 +1,738 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AlphaVision // Live A-Life Node Graph</title>
+<style>
+  :root {
+    --bg: #090b10;
+    --grid-dot: #1b2233;
+    --card: #111520;
+    --card-header: #161c2b;
+    --card-hover: #1a2133;
+    --text: #e5e9f0;
+    --muted: #6b7690;
+    --cyan: #00e5ff;
+    --amber: #f59e0b;
+    --emerald: #22c55e;
+    --coral: #f43f5e;
+    --violet: #a78bfa;
+  }
+  * { box-sizing: border-box; user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: var(--bg); color: var(--text);
+    font-family: "Segoe UI", "Inter", system-ui, sans-serif;
+  }
+
+  /* Infinite grid viewport */
+  #viewport {
+    position: relative; width: 100%; height: 100%;
+    overflow: hidden; cursor: grab;
+    background-image: radial-gradient(var(--grid-dot) 1.15px, transparent 1.15px);
+    background-size: 28px 28px;
+  }
+  #viewport.panning { cursor: grabbing; }
+
+  #world {
+    position: absolute; top: 0; left: 0;
+    transform-origin: 0 0;
+    will-change: transform;
+  }
+
+  svg#cables {
+    position: absolute; top: 0; left: 0;
+    width: 2400px; height: 1400px;
+    overflow: visible; pointer-events: none;
+  }
+  .cable-bg {
+    fill: none; stroke-width: 2.2; stroke-opacity: 0.28;
+    stroke-linecap: round;
+  }
+  .cable-glow {
+    fill: none; stroke-width: 5.5; stroke-opacity: 0.10;
+    stroke-linecap: round;
+  }
+
+  /* Column label headers inside world space */
+  .col-title {
+    position: absolute; top: 20px;
+    font-family: Consolas, monospace; font-size: 10px; font-weight: 700;
+    letter-spacing: 1.8px; color: #475569; text-transform: uppercase;
+    pointer-events: none;
+  }
+
+  /* Nodes */
+  .node {
+    position: absolute; width: 224px;
+    background: var(--card); border: 1px solid #1d2536;
+    border-radius: 10px; box-shadow: 0 10px 28px rgba(0,0,0,0.45);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    cursor: move;
+  }
+  .node.mini { width: 204px; }
+  .node:hover { border-color: #2f3c57; background: #131826; }
+  .node.selected {
+    border-color: var(--cyan);
+    box-shadow: 0 0 0 1px rgba(0,229,255,0.35), 0 14px 32px rgba(0,0,0,0.6);
+  }
+  .node.alert {
+    border-color: var(--coral);
+    box-shadow: 0 0 18px rgba(244,63,94,0.28), 0 10px 28px rgba(0,0,0,0.55);
+  }
+  .node-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 7px 10px; background: var(--card-header);
+    border-top-left-radius: 9px; border-top-right-radius: 9px;
+    border-bottom: 1px solid #1d2536;
+  }
+  .node-title-wrap { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .node-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+  .node-title {
+    font-size: 11px; font-weight: 700; color: #f1f5f9;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .node-tag {
+    font-family: Consolas, monospace; font-size: 9px; font-weight: 700;
+    color: var(--muted); flex-shrink: 0;
+  }
+  .node-body { padding: 8px 10px 9px; }
+  .node-val {
+    font-family: Consolas, monospace; font-size: 11px; font-weight: 600;
+    color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .node-sub {
+    font-family: Consolas, monospace; font-size: 9.5px; color: var(--muted);
+    margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .bar-bg {
+    margin-top: 6px; height: 6px; background: #0a0d14;
+    border-radius: 3px; overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%; border-radius: 3px;
+    transition: width 0.25s ease, background-color 0.25s ease;
+  }
+
+  /* Port sockets */
+  .port {
+    position: absolute; top: 50%; width: 9px; height: 9px;
+    margin-top: -4.5px; border-radius: 50%;
+    background: #090b10; border: 2px solid #475569;
+  }
+  .port.in { left: -5px; }
+  .port.out { right: -5px; }
+
+  /* Floating HUD Bar */
+  #hud {
+    position: fixed; top: 12px; left: 14px; right: 14px;
+    display: flex; align-items: center; justify-content: space-between;
+    pointer-events: none; z-index: 20; gap: 10px;
+  }
+  .hud-group { display: flex; align-items: center; gap: 8px; pointer-events: auto; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 10px; border-radius: 999px;
+    background: rgba(15, 19, 30, 0.88);
+    border: 1px solid #1e2638;
+    font-family: Consolas, monospace; font-size: 10px; font-weight: 700;
+    color: #cbd5e1; backdrop-filter: blur(8px);
+  }
+  .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: #64748b; }
+  .pill.live .dot { background: var(--emerald); box-shadow: 0 0 8px var(--emerald); }
+  .pill.muted { border-color: rgba(244,63,94,0.45); color: #fda4af; }
+  .pill.muted .dot { background: var(--coral); box-shadow: 0 0 8px var(--coral); }
+  .hud-btn {
+    padding: 5px 11px; border-radius: 8px; cursor: pointer;
+    background: rgba(20, 26, 40, 0.92); border: 1px solid #26314a;
+    color: #cbd5e1; font-family: Consolas, monospace; font-size: 10px; font-weight: 700;
+  }
+  .hud-btn:hover { border-color: var(--cyan); color: var(--cyan); }
+
+  /* Compact Side Inspector */
+  #inspector {
+    position: fixed; top: 58px; right: 14px; width: 268px;
+    background: rgba(13, 17, 27, 0.94);
+    border: 1px solid #232d44; border-radius: 12px;
+    padding: 14px 16px; z-index: 25;
+    box-shadow: 0 18px 40px rgba(0,0,0,0.55);
+    backdrop-filter: blur(10px);
+    display: none;
+  }
+  #inspector.open { display: block; }
+  #insp-head {
+    display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px;
+  }
+  #insp-title { font-size: 13px; font-weight: 700; color: #f8fafc; }
+  #insp-close {
+    background: transparent; border: none; color: #64748b; cursor: pointer;
+    font-size: 16px; line-height: 1; padding: 0 4px;
+  }
+  #insp-close:hover { color: #f8fafc; }
+  .insp-row { margin-bottom: 9px; }
+  .insp-k {
+    font-family: Consolas, monospace; font-size: 9.5px; color: #64748b;
+    letter-spacing: 1px; text-transform: uppercase;
+  }
+  .insp-v {
+    font-family: Consolas, monospace; font-size: 11px; color: #e2e8f0;
+    margin-top: 2px; word-break: break-word;
+  }
+
+  /* Bottom hint */
+  #hint {
+    position: fixed; bottom: 10px; left: 14px; z-index: 15;
+    font-family: Consolas, monospace; font-size: 10px; color: #475569;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<div id="hud">
+  <div class="hud-group">
+    <div id="pill-conn" class="pill"><span class="dot"></span><span id="txt-conn">OFFLINE</span></div>
+    <div class="pill">0 GPU VRAM</div>
+    <div class="pill" id="pill-lat">~0.19ms mean / 0.85ms p99</div>
+    <div id="pill-priv" class="pill"><span class="dot"></span><span id="txt-priv">SHIELD: IDLE</span></div>
+  </div>
+  <div class="hud-group">
+    <button class="hud-btn" id="btn-fit">FIT VIEW</button>
+    <button class="hud-btn" id="btn-reset">RESET LAYOUT</button>
+  </div>
+</div>
+
+<div id="inspector">
+  <div id="insp-head">
+    <div id="insp-title">Node Inspector</div>
+    <button id="insp-close" title="Close">×</button>
+  </div>
+  <div class="insp-row"><div class="insp-k">Live Value</div><div class="insp-v" id="insp-val">—</div></div>
+  <div class="insp-row"><div class="insp-k">Status</div><div class="insp-v" id="insp-sub">—</div></div>
+  <div class="insp-row"><div class="insp-k">Source Module</div><div class="insp-v" id="insp-mod">—</div></div>
+  <div class="insp-row"><div class="insp-k">Description</div><div class="insp-v" id="insp-desc">—</div></div>
+  <div class="insp-row"><div class="insp-k">Last Update</div><div class="insp-v" id="insp-ts">—</div></div>
+</div>
+
+<div id="viewport">
+  <div id="world">
+    <svg id="cables" viewBox="0 0 2400 1400"></svg>
+  </div>
+</div>
+<div id="hint">Drag node to move · Drag canvas to pan · Scroll to zoom · Click node to inspect</div>
+
+<script>
+(() => {
+  const API_URL = "http://127.0.0.1:5001/api/alife/state";
+  const STORAGE_KEY = "av_alife_graph_pos_v1";
+
+  const COLORS = {
+    perception: "#00e5ff",
+    privacy: "#f59e0b",
+    neuro: "#22c55e",
+    coral: "#f43f5e",
+    violet: "#a78bfa",
+  };
+
+  const COLS = [
+    { x: 40,   title: "01 // Inputs & Sensors" },
+    { x: 325,  title: "02 // Privacy Shield Gate" },
+    { x: 615,  title: "03 // 9-Channel Biochemistry" },
+    { x: 890,  title: "04 // Core A-Life & Memory" },
+    { x: 1185, title: "05 // Action Gating & Outputs" },
+  ];
+
+  // Default 27-node topology
+  const NODE_DEFS = [
+    // Col 1: Inputs & Sensors
+    { id: "screen",    title: "Screen Capture (MSS)",       col: 0, x: 40,  y: 70,  color: COLORS.perception, mod: "core/engine/perception.py", desc: "In-memory desktop frame capture (CAPTUREBLT=0, zero disk writes)." },
+    { id: "webcam",    title: "Webcam Feed (OpenCV)",       col: 0, x: 40,  y: 195, color: COLORS.perception, mod: "core/engine/perception.py", desc: "640x480 CLAHE low-light webcam perception stream." },
+    { id: "chat",      title: "SillyTavern Chat Hook",      col: 0, x: 40,  y: 320, color: COLORS.perception, mod: "core/AnimeVision.py",       desc: "Live chat input -> tone inference & A-Life reward hook." },
+    { id: "window",    title: "Active Window / Focus",      col: 0, x: 40,  y: 445, color: COLORS.perception, mod: "core/engine/perception.py", desc: "Foreground title + process category tagging." },
+    { id: "clock",     title: "Circadian System Clock",     col: 0, x: 40,  y: 570, color: COLORS.violet,     mod: "core/alife/circadian.py",   desc: "Borbely Two-Process circadian phase & quiet-hours clock." },
+
+    // Col 2: Privacy Shield Gate
+    { id: "blocklist", title: "Pre-Capture Blocklist",      col: 1, x: 325, y: 95,  color: COLORS.privacy, mod: "core/privacy_shield.py", desc: "Blocks banking/UPI/auth/incognito/.env BEFORE raw BGR grabs." },
+    { id: "scrubber",  title: "PII Scrubber",               col: 1, x: 325, y: 235, color: COLORS.privacy, mod: "core/privacy_shield.py", desc: "Luhn 13-19 digit cards, Indian PAN, Aadhaar, and secret labels." },
+    { id: "ocr",       title: "Local CPU OCR Guard",        col: 1, x: 325, y: 375, color: COLORS.privacy, mod: "core/privacy_shield.py", desc: "Pre-upload CPU OCR check (rapidocr/tesseract) -> 'Not looking.'" },
+    { id: "hardpause", title: "Hard-Pause (Ctrl+Shift+P)",  col: 1, x: 325, y: 515, color: COLORS.privacy, mod: "core/privacy_shield.py", desc: "Global kill-switch freezing capture, LLM calls, and packets." },
+
+    // Col 3: 9-Channel Biochemistry (mini nodes with live bars)
+    { id: "chem_dopamine",       title: "Dopamine",       chem: "dopamine",       mini: true, col: 2, x: 615, y: 56,  color: "#00e5ff", mod: "core/alife/biochemistry.py", desc: "Reward salience & motivation channel." },
+    { id: "chem_cortisol",       title: "Cortisol",       chem: "cortisol",       mini: true, col: 2, x: 615, y: 136, color: "#f43f5e", mod: "core/alife/biochemistry.py", desc: "Stress/friction drive spiked by dismissal or ignoring." },
+    { id: "chem_serotonin",      title: "Serotonin",      chem: "serotonin",      mini: true, col: 2, x: 615, y: 216, color: "#22c55e", mod: "core/alife/biochemistry.py", desc: "Social warmth, patience, and cortisol buffer." },
+    { id: "chem_norepinephrine", title: "Norepinephrine", chem: "norepinephrine", mini: true, col: 2, x: 615, y: 296, color: "#60a5fa", mod: "core/alife/biochemistry.py", desc: "Alertness, focus, and arousal gain." },
+    { id: "chem_boredom",        title: "Boredom",        chem: "boredom",        mini: true, col: 2, x: 615, y: 376, color: "#f59e0b", mod: "core/alife/biochemistry.py", desc: "Deprivation drive rising during routine/idle sessions." },
+    { id: "chem_loneliness",     title: "Loneliness",     chem: "loneliness",     mini: true, col: 2, x: 615, y: 456, color: "#e879f9", mod: "core/alife/biochemistry.py", desc: "Social attachment drive cleared by interaction." },
+    { id: "chem_curiosity",      title: "Curiosity",      chem: "curiosity",      mini: true, col: 2, x: 615, y: 536, color: "#38bdf8", mod: "core/alife/biochemistry.py", desc: "Novelty-seeking epistemic drive." },
+    { id: "chem_adenosine",      title: "Adenosine",      chem: "adenosine",      mini: true, col: 2, x: 615, y: 616, color: "#a78bfa", mod: "core/alife/biochemistry.py", desc: "Process S sleep pressure cleared during offline rest." },
+    { id: "chem_melatonin",      title: "Melatonin",      chem: "melatonin",      mini: true, col: 2, x: 615, y: 696, color: "#818cf8", mod: "core/alife/biochemistry.py", desc: "Process C circadian sleep hormone." },
+
+    // Col 4: Core A-Life & Memory
+    { id: "ou_drift",   title: "OU Drift Engine",            col: 3, x: 890, y: 80,  color: COLORS.neuro, mod: "core/alife/biochemistry.py", desc: "Exact closed-form Ornstein-Uhlenbeck homeostatic relaxation." },
+    { id: "hebbian",    title: "3-Factor Hebbian Learning",  col: 3, x: 890, y: 215, color: COLORS.neuro, mod: "core/alife/neural_net.py",   desc: "Eligibility traces modulated by delayed implicit RPE." },
+    { id: "turrigiano", title: "Turrigiano Scaling",         col: 3, x: 890, y: 350, color: COLORS.neuro, mod: "core/alife/neural_net.py",   desc: "Homeostatic synaptic norm cap preventing weight explosion." },
+    { id: "memory",     title: "Ebbinghaus Episodic Memory", col: 3, x: 890, y: 485, color: COLORS.neuro, mod: "core/alife/memory.py",       desc: "Async SQLite WAL episodic traces (salience forgetting curve)." },
+    { id: "goals",      title: "Slow Internal Goals",        col: 3, x: 890, y: 620, color: COLORS.neuro, mod: "core/alife/goals.py",        desc: "Evolving intentions (check_in_on_focus, give_space, etc.)." },
+
+    // Col 5: Action Gating & Outputs
+    { id: "action_gate", title: "Action Gate",               col: 4, x: 1185, y: 120, color: COLORS.perception, mod: "core/alife/neural_net.py",      desc: "Selects SPEAK_PROACTIVE, EXPRESS_ONLY, or SILENT_OBSERVE." },
+    { id: "cooldown",    title: "Cooldown Bonus Timer",      col: 4, x: 1185, y: 275, color: COLORS.coral,      mod: "core/alife/neural_net.py",      desc: "Adaptive post-dismissal backoff timer (up to 3600s)." },
+    { id: "avatar",      title: "MateEngine VRM (:8787)",    col: 4, x: 1185, y: 430, color: COLORS.perception, mod: "core/reaction_engine.py",       desc: "Expression, lip-sync, and TTS audio bridge to local avatar." },
+    { id: "telemetry",   title: "Telemetry Stream (:5001)",  col: 4, x: 1185, y: 585, color: COLORS.neuro,      mod: "core/AnimeVision.py",           desc: "Localhost JSON state endpoint polled by Command Deck & Graph." },
+  ];
+
+  // Curved bezier connections: [from, to, signalKind]
+  const EDGES = [
+    // Sensors -> Privacy Gate
+    ["screen", "blocklist", "perception"],
+    ["screen", "ocr",       "perception"],
+    ["webcam", "blocklist", "perception"],
+    ["window", "blocklist", "perception"],
+    ["chat",   "scrubber",  "perception"],
+    ["clock",  "chem_melatonin", "neuro"],
+    ["clock",  "chem_adenosine", "neuro"],
+
+    // Privacy Gate -> Biochemistry / OU
+    ["blocklist", "ou_drift",        "privacy"],
+    ["scrubber",  "chem_dopamine",   "privacy"],
+    ["scrubber",  "chem_cortisol",   "privacy"],
+    ["scrubber",  "chem_serotonin",  "privacy"],
+    ["ocr",       "action_gate",     "privacy"],
+    ["hardpause", "action_gate",     "privacy"],
+    ["hardpause", "cooldown",        "privacy"],
+
+    // 9 Chemicals -> Core A-Life
+    ["chem_dopamine",       "hebbian",    "neuro"],
+    ["chem_cortisol",       "ou_drift",   "coral"],
+    ["chem_cortisol",       "action_gate","coral"],
+    ["chem_serotonin",      "ou_drift",   "neuro"],
+    ["chem_norepinephrine", "ou_drift",   "neuro"],
+    ["chem_boredom",        "goals",      "neuro"],
+    ["chem_loneliness",     "goals",      "neuro"],
+    ["chem_curiosity",      "goals",      "neuro"],
+    ["chem_adenosine",      "goals",      "neuro"],
+    ["chem_melatonin",      "goals",      "neuro"],
+
+    // Core A-Life internal & -> Outputs
+    ["ou_drift",    "hebbian",     "neuro"],
+    ["hebbian",     "turrigiano",  "neuro"],
+    ["turrigiano",  "action_gate", "neuro"],
+    ["hebbian",     "memory",      "neuro"],
+    ["memory",      "action_gate", "neuro"],
+    ["goals",       "action_gate", "neuro"],
+
+    // Outputs
+    ["action_gate", "cooldown",   "coral"],
+    ["action_gate", "avatar",     "perception"],
+    ["action_gate", "telemetry",  "neuro"],
+    ["cooldown",    "telemetry",  "coral"],
+    ["memory",      "telemetry",  "neuro"],
+  ];
+
+  // State
+  const savedPos = (() => {
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"); } catch { return {}; }
+  })();
+  const nodes = {};
+  const world = document.getElementById("world");
+  const svg = document.getElementById("cables");
+  const viewport = document.getElementById("viewport");
+
+  let view = { x: 24, y: 18, s: 0.78 };
+  let liveData = null;
+  let isOnline = false;
+  let lastUpdateStr = "Never";
+  let selectedId = null;
+
+  // Render column headers
+  COLS.forEach(c => {
+    const el = document.createElement("div");
+    el.className = "col-title";
+    el.style.left = c.x + "px";
+    el.textContent = c.title;
+    world.appendChild(el);
+  });
+
+  // Render nodes
+  NODE_DEFS.forEach(def => {
+    const pos = savedPos[def.id] || { x: def.x, y: def.y };
+    const el = document.createElement("div");
+    el.className = "node" + (def.mini ? " mini" : "");
+    el.style.left = pos.x + "px";
+    el.style.top = pos.y + "px";
+    el.innerHTML = `
+      <div class="port in"></div>
+      <div class="node-head">
+        <div class="node-title-wrap">
+          <span class="node-dot" style="background:${def.color}"></span>
+          <span class="node-title">${def.title}</span>
+        </div>
+        <span class="node-tag" data-tag></span>
+      </div>
+      <div class="node-body">
+        <div class="node-val" data-val>OFFLINE</div>
+        <div class="node-sub" data-sub>${def.mod}</div>
+        ${def.chem ? `<div class="bar-bg"><div class="bar-fill" data-bar style="width:0%;background:${def.color}"></div></div>` : ""}
+      </div>
+      <div class="port out"></div>
+    `;
+    world.appendChild(el);
+    nodes[def.id] = {
+      def, el, x: pos.x, y: pos.y,
+      valEl: el.querySelector("[data-val]"),
+      subEl: el.querySelector("[data-sub]"),
+      tagEl: el.querySelector("[data-tag]"),
+      barEl: el.querySelector("[data-bar]"),
+      liveVal: "OFFLINE",
+      liveSub: def.mod,
+    };
+
+    // Node dragging + click to inspect
+    let dragging = false, moved = false, startX = 0, startY = 0, origX = 0, origY = 0;
+    el.addEventListener("pointerdown", e => {
+      e.stopPropagation();
+      dragging = true; moved = false;
+      startX = e.clientX; startY = e.clientY;
+      origX = nodes[def.id].x; origY = nodes[def.id].y;
+      el.setPointerCapture(e.pointerId);
+    });
+    el.addEventListener("pointermove", e => {
+      if (!dragging) return;
+      const dx = (e.clientX - startX) / view.s;
+      const dy = (e.clientY - startY) / view.s;
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
+      nodes[def.id].x = Math.round(origX + dx);
+      nodes[def.id].y = Math.round(origY + dy);
+      el.style.left = nodes[def.id].x + "px";
+      el.style.top = nodes[def.id].y + "px";
+      updateCables();
+    });
+    el.addEventListener("pointerup", e => {
+      if (!dragging) return;
+      dragging = false;
+      if (moved) {
+        persistPositions();
+      } else {
+        selectNode(def.id);
+      }
+    });
+  });
+
+  // Build SVG cables + glowing animated packets
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const edgeObjs = EDGES.map(([from, to, kind], idx) => {
+    const glow = document.createElementNS(SVG_NS, "path");
+    glow.setAttribute("class", "cable-glow");
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("class", "cable-bg");
+    const packet = document.createElementNS(SVG_NS, "circle");
+    packet.setAttribute("r", "3.2");
+    svg.appendChild(glow);
+    svg.appendChild(path);
+    svg.appendChild(packet);
+    return {
+      from, to, kind, glow, path, packet,
+      t: (idx * 0.13) % 1,
+      speed: 0.22 + (idx % 5) * 0.04,
+      color: COLORS[kind] || COLORS.perception,
+    };
+  });
+
+  function updateCables() {
+    edgeObjs.forEach(e => {
+      const a = nodes[e.from], b = nodes[e.to];
+      if (!a || !b) return;
+      const x1 = a.x + a.el.offsetWidth;
+      const y1 = a.y + a.el.offsetHeight / 2;
+      const x2 = b.x;
+      const y2 = b.y + b.el.offsetHeight / 2;
+      const dx = Math.max(60, Math.abs(x2 - x1) * 0.52);
+      const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+      e.path.setAttribute("d", d);
+      e.glow.setAttribute("d", d);
+      e.path.setAttribute("stroke", e.color);
+      e.glow.setAttribute("stroke", e.color);
+      e.packet.setAttribute("fill", e.color);
+    });
+  }
+
+  function applyTransform() {
+    world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.s})`;
+    const gs = 28 * view.s;
+    viewport.style.backgroundSize = `${gs}px ${gs}px`;
+    viewport.style.backgroundPosition = `${view.x}px ${view.y}px`;
+  }
+
+  // Pan canvas
+  let panning = false, panStartX = 0, panStartY = 0, panOrigX = 0, panOrigY = 0;
+  viewport.addEventListener("pointerdown", e => {
+    if (e.target !== viewport && e.target !== world) return;
+    panning = true;
+    viewport.classList.add("panning");
+    panStartX = e.clientX; panStartY = e.clientY;
+    panOrigX = view.x; panOrigY = view.y;
+    viewport.setPointerCapture(e.pointerId);
+  });
+  viewport.addEventListener("pointermove", e => {
+    if (!panning) return;
+    view.x = panOrigX + (e.clientX - panStartX);
+    view.y = panOrigY + (e.clientY - panStartY);
+    applyTransform();
+  });
+  viewport.addEventListener("pointerup", () => {
+    panning = false;
+    viewport.classList.remove("panning");
+  });
+
+  // Zoom around cursor
+  viewport.addEventListener("wheel", e => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.1 : 0.91;
+    const next = Math.max(0.35, Math.min(1.65, view.s * factor));
+    const rect = viewport.getBoundingClientRect();
+    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    const wx = (mx - view.x) / view.s, wy = (my - view.y) / view.s;
+    view.s = next;
+    view.x = mx - wx * view.s;
+    view.y = my - wy * view.s;
+    applyTransform();
+  }, { passive: false });
+
+  // Fit & reset
+  function fitView() {
+    const rect = viewport.getBoundingClientRect();
+    const sx = (rect.width - 60) / 1450;
+    const sy = (rect.height - 80) / 800;
+    view.s = Math.max(0.42, Math.min(1.05, Math.min(sx, sy)));
+    view.x = Math.max(16, (rect.width - 1430 * view.s) / 2);
+    view.y = Math.max(52, (rect.height - 770 * view.s) / 2);
+    applyTransform();
+  }
+  function resetLayout() {
+    localStorage.removeItem(STORAGE_KEY);
+    NODE_DEFS.forEach(def => {
+      nodes[def.id].x = def.x;
+      nodes[def.id].y = def.y;
+      nodes[def.id].el.style.left = def.x + "px";
+      nodes[def.id].el.style.top = def.y + "px";
+    });
+    updateCables();
+    fitView();
+  }
+  function persistPositions() {
+    const map = {};
+    Object.entries(nodes).forEach(([id, n]) => { map[id] = { x: n.x, y: n.y }; });
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(map)); } catch {}
+  }
+
+  document.getElementById("btn-fit").addEventListener("click", fitView);
+  document.getElementById("btn-reset").addEventListener("click", resetLayout);
+
+  // Side Inspector
+  const inspector = document.getElementById("inspector");
+  document.getElementById("insp-close").addEventListener("click", () => {
+    inspector.classList.remove("open");
+    if (selectedId && nodes[selectedId]) nodes[selectedId].el.classList.remove("selected");
+    selectedId = null;
+  });
+
+  function selectNode(id) {
+    if (selectedId && nodes[selectedId]) nodes[selectedId].el.classList.remove("selected");
+    selectedId = id;
+    const n = nodes[id];
+    n.el.classList.add("selected");
+    inspector.classList.add("open");
+    refreshInspector();
+  }
+
+  function refreshInspector() {
+    if (!selectedId || !nodes[selectedId]) return;
+    const n = nodes[selectedId];
+    document.getElementById("insp-title").textContent = n.def.title;
+    document.getElementById("insp-val").textContent = n.liveVal;
+    document.getElementById("insp-sub").textContent = n.liveSub;
+    document.getElementById("insp-mod").textContent = n.def.mod;
+    document.getElementById("insp-desc").textContent = n.def.desc;
+    document.getElementById("insp-ts").textContent = lastUpdateStr;
+  }
+
+  // Update node UI from /api/alife/state
+  function setNodeData(id, val, sub, tag = "", alert = false) {
+    const n = nodes[id];
+    if (!n) return;
+    n.liveVal = val;
+    n.liveSub = sub;
+    n.valEl.textContent = val;
+    n.subEl.textContent = sub;
+    n.tagEl.textContent = tag;
+    n.el.classList.toggle("alert", alert);
+  }
+
+  function applyTelemetry(data) {
+    isOnline = true;
+    liveData = data;
+    lastUpdateStr = new Date().toLocaleTimeString();
+
+    const privPaused = !!data.privacy_paused;
+    const privReason = data.privacy_reason || "ok";
+    const mood = (data.dominant_mood || "calm").toUpperCase();
+    const sleep = (data.sleep_state || "awake").toUpperCase();
+    const action = data.last_action || "SILENT_OBSERVE";
+    const reward = data.last_reward_event || "none";
+    const speaks = Number(data.speaks_last_hour || 0);
+    const cooldown = Number(data.dismissal_cooldown_bonus_sec || 0);
+    const goal = data.active_goal || "share_curiosity";
+    const goalSup = !!data.goal_suppressed;
+    const memCount = (data.recent_memories && data.recent_memories.count) || 0;
+    const chems = data.chemicals || {};
+    const cortisol = Number(chems.cortisol || 0);
+    const highCortisol = cortisol >= 0.40;
+
+    // HUD pills
+    const pConn = document.getElementById("pill-conn");
+    pConn.className = "pill live";
+    document.getElementById("txt-conn").textContent = "LIVE :5001";
+    const pPriv = document.getElementById("pill-priv");
+    if (privPaused) {
+      pPriv.className = "pill muted";
+      document.getElementById("txt-priv").textContent = `MUTED (${privReason})`;
+    } else {
+      pPriv.className = "pill live";
+      document.getElementById("txt-priv").textContent = "SHIELD: ACTIVE";
+    }
+
+    // Col 1
+    setNodeData("screen", privPaused ? "PAUSED" : "READY", privPaused ? "Pre-grab gate blocked" : "In-memory 650ms", privPaused ? "MUTE" : "ON", privPaused);
+    setNodeData("webcam", privPaused ? "PAUSED" : "ACTIVE", "640x480 CLAHE", privPaused ? "MUTE" : "ON", privPaused);
+    setNodeData("chat", reward, "Tone + RPE wired", "HOOK");
+    setNodeData("window", privPaused ? "blocked" : "allowed", `Mood: ${mood}`, "WIN", privPaused);
+    setNodeData("clock", sleep, "Process C + S active", "CLK");
+
+    // Col 2
+    setNodeData("blocklist", privPaused ? `BLOCKED` : "CLEAR", privReason, privPaused ? "HIT" : "OK", privPaused);
+    setNodeData("scrubber", "ARMED", "Luhn / PAN / Aadhaar", "PII");
+    setNodeData("ocr", privPaused ? "TRIGGERED" : "STANDBY", "Pre-upload CPU guard", "OCR", privPaused);
+    setNodeData("hardpause", data.privacy_hard_paused ? "PAUSED" : "ARMED", "Ctrl+Shift+P toggle", data.privacy_hard_paused ? "STOP" : "OK", !!data.privacy_hard_paused);
+
+    // Col 3: 9 chemical mini-nodes
+    Object.values(nodes).forEach(n => {
+      if (!n.def.chem) return;
+      const v = Math.max(0, Math.min(1, Number(chems[n.def.chem] || 0)));
+      const pct = Math.round(v * 100);
+      n.liveVal = `${pct}%`;
+      n.valEl.textContent = `${pct}%`;
+      n.tagEl.textContent = v.toFixed(2);
+      n.subEl.textContent = n.def.chem === "cortisol" && highCortisol ? "ELEVATED STRESS" : "homeostatic";
+      if (n.barEl) {
+        n.barEl.style.width = `${pct}%`;
+        n.barEl.style.backgroundColor = (n.def.chem === "cortisol" && highCortisol) ? COLORS.coral : n.def.color;
+      }
+      n.el.classList.toggle("alert", n.def.chem === "cortisol" && highCortisol);
+    });
+
+    // Col 4
+    setNodeData("ou_drift", mood, "Closed-form OU tank", "CPU");
+    setNodeData("hebbian", reward, "3-factor + eligibility", "RPE");
+    setNodeData("turrigiano", "BOUNDED", "Row-norm synaptic cap", "OK");
+    setNodeData("memory", `${memCount} traces`, "Async SQLite WAL", "MEM");
+    setNodeData("goals", goal, goalSup ? "DEFERRED" : "active bias", goalSup ? "HOLD" : "ON");
+
+    // Col 5
+    setNodeData("action_gate", action, `Speaks/hr: ${speaks}`, highCortisol ? "STRESS" : "GATE", highCortisol && action !== "SPEAK_PROACTIVE");
+    setNodeData("cooldown", `${Math.round(cooldown)}s`, cooldown > 0 ? "Backoff active" : "Base cooldown", cooldown > 0 ? "WAIT" : "OK", cooldown > 0);
+    setNodeData("avatar", action === "EXPRESS_ONLY" ? "EXPRESS" : (action === "SPEAK_PROACTIVE" ? "SPEAK" : "IDLE"), "MateEngine :8787", "VRM");
+    setNodeData("telemetry", "STREAMING", `Updated ${lastUpdateStr}`, "5Hz");
+
+    // Dynamic cable colors & speeds
+    edgeObjs.forEach(e => {
+      if (privPaused) {
+        e.color = COLORS.coral;
+        e.path.setAttribute("stroke", COLORS.coral);
+        e.glow.setAttribute("stroke", COLORS.coral);
+        e.packet.setAttribute("fill", COLORS.coral);
+      } else if (e.kind === "coral" || (highCortisol && (e.from === "chem_cortisol" || e.to === "cooldown" || (e.from === "action_gate" && e.to === "cooldown")))) {
+        e.color = COLORS.coral;
+        e.path.setAttribute("stroke", COLORS.coral);
+        e.glow.setAttribute("stroke", COLORS.coral);
+        e.packet.setAttribute("fill", COLORS.coral);
+      } else {
+        const base = COLORS[e.kind] || COLORS.perception;
+        e.color = base;
+        e.path.setAttribute("stroke", base);
+        e.glow.setAttribute("stroke", base);
+        e.packet.setAttribute("fill", base);
+      }
+    });
+
+    refreshInspector();
+  }
+
+  function applyOffline() {
+    isOnline = false;
+    document.getElementById("pill-conn").className = "pill";
+    document.getElementById("txt-conn").textContent = "OFFLINE";
+    document.getElementById("pill-priv").className = "pill";
+    document.getElementById("txt-priv").textContent = "SHIELD: IDLE";
+    Object.values(nodes).forEach(n => {
+      n.valEl.textContent = "OFFLINE";
+      n.liveVal = "OFFLINE";
+      n.tagEl.textContent = "";
+      n.el.classList.remove("alert");
+      if (n.barEl) n.barEl.style.width = "0%";
+    });
+  }
+
+  // Smooth 60fps packet animation (freezes when offline or Ctrl+Shift+P hard-paused)
+  let lastFrame = performance.now();
+  function animate(now) {
+    const dt = Math.min(0.05, (now - lastFrame) / 1000);
+    lastFrame = now;
+    const frozen = !isOnline || !!(liveData && liveData.privacy_paused);
+    const highCortisol = !!(liveData && liveData.chemicals && liveData.chemicals.cortisol >= 0.40);
+
+    edgeObjs.forEach(e => {
+      const len = e.path.getTotalLength ? e.path.getTotalLength() : 0;
+      if (len <= 0) return;
+      if (!frozen) {
+        const boost = (highCortisol && e.color === COLORS.coral) ? 1.85 : 1.0;
+        e.t = (e.t + dt * e.speed * boost) % 1;
+      }
+      const pt = e.path.getPointAtLength(e.t * len);
+      e.packet.setAttribute("cx", pt.x);
+      e.packet.setAttribute("cy", pt.y);
+      e.packet.setAttribute("opacity", isOnline ? (frozen ? "0.45" : "0.95") : "0.2");
+    });
+    requestAnimationFrame(animate);
+  }
+
+  // Throttled async telemetry polling (backs off when offline)
+  async function pollLoop() {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 450);
+      const r = await fetch(API_URL, { signal: ctrl.signal, cache: "no-store" });
+      clearTimeout(timer);
+      if (r.ok) {
+        const data = await r.json();
+        applyTelemetry(data);
+        setTimeout(pollLoop, 180); // ~5.5 Hz live
+        return;
+      }
+    } catch {}
+    applyOffline();
+    setTimeout(pollLoop, 1200);
+  }
+
+  // Init
+  requestAnimationFrame(() => {
+    updateCables();
+    fitView();
+    requestAnimationFrame(animate);
+    pollLoop();
+  });
+  window.addEventListener("resize", updateCables);
+})();
+</script>
+</body>
+</html>

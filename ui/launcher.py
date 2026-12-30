@@ -8,8 +8,16 @@ from pathlib import Path
 from typing import Deque, Dict, List, Optional
 
 import requests
-from PySide6.QtCore import QPoint, QProcess, QThread, QTimer, Qt, Signal
-from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPainterPath, QPen, QTextCursor
+from PySide6.QtCore import QPoint, QProcess, QThread, QTimer, QUrl, Qt, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QMouseEvent, QPainter, QPainterPath, QPen, QTextCursor
+
+try:
+    from PySide6.QtWebEngineWidgets import QWebEngineView  # type: ignore
+
+    _WEBENGINE_AVAILABLE = True
+except Exception:
+    QWebEngineView = None  # type: ignore
+    _WEBENGINE_AVAILABLE = False
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -761,9 +769,48 @@ class AlphaVisionStudioWindow(QMainWindow):
     # ------------------------------------------------------------------
     def _build_deck_page(self) -> QScrollArea:
         page, lay = self._make_scroll_page(
-            "Companion Deck",
-            "Live A-Life vitals, top biochemical drives, and real-time impulse feed.",
+            "Live A-Life Node Graph",
+            "Interactive ComfyUI-style signal graph across sensors, privacy gates, 9 chemicals, memory, and avatar output.",
         )
+
+        # Embedded Hardware-Accelerated ComfyUI-Style Interactive Node Graph
+        graph_card, g_lay = self._make_card(margins=(12, 12, 12, 12), spacing=8)
+        g_head = QHBoxLayout()
+        g_head.addWidget(self._section_label("REAL-TIME INTERACTIVE SIGNAL GRAPH (5 COLUMNS · 27 NODES)"))
+        g_head.addStretch(1)
+        open_browser_btn = QPushButton("Open :5001/graph ↗")
+        open_browser_btn.setFixedHeight(26)
+        open_browser_btn.setStyleSheet("padding: 2px 10px; font-size: 11px;")
+        open_browser_btn.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl(f"http://127.0.0.1:{self.config.ports.flask_port}/graph"))
+        )
+        g_head.addWidget(open_browser_btn)
+        g_lay.addLayout(g_head)
+
+        graph_html = STUDIO_ROOT / "ui" / "graph" / "index.html"
+        if _WEBENGINE_AVAILABLE and graph_html.exists():
+            self._graph_view = QWebEngineView()
+            self._graph_view.setMinimumHeight(460)
+            self._graph_view.setStyleSheet("background-color: #090b10; border-radius: 8px;")
+            try:
+                from PySide6.QtWebEngineCore import QWebEngineSettings  # type: ignore
+
+                self._graph_view.settings().setAttribute(
+                    QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True
+                )
+            except Exception:
+                pass
+            self._graph_view.load(QUrl.fromLocalFile(str(graph_html)))
+            g_lay.addWidget(self._graph_view)
+        else:
+            fallback = QLabel(
+                "Interactive node graph ready at http://127.0.0.1:5001/graph — click 'Open :5001/graph' above."
+            )
+            fallback.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            fallback.setMinimumHeight(120)
+            fallback.setStyleSheet("color: #7c879f; font-family: Consolas; font-size: 12px;")
+            g_lay.addWidget(fallback)
+        lay.addWidget(graph_card)
 
         bento = QHBoxLayout()
         bento.setSpacing(16)
