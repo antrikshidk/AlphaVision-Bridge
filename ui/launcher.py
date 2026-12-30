@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Deque, Dict, List, Optional
 
 import requests
-from PySide6.QtCore import QPoint, QProcess, QTimer, Qt
+from PySide6.QtCore import QPoint, QProcess, QThread, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPainterPath, QPen, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
@@ -462,12 +462,63 @@ class TitleBar(QFrame):
             event.accept()
 
 
+class TelemetryPollThread(QThread):
+    """Background polling worker so HTTP timeouts never stall the Qt main GUI thread."""
+
+    alife_ready = Signal(dict)
+    alife_offline = Signal()
+    health_ready = Signal(bool, bool)
+
+    def __init__(self, flask_port: int, mateengine_port: int, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.flask_port = int(flask_port)
+        self.mateengine_port = int(mateengine_port)
+        self._stop = False
+        self._session = requests.Session()
+
+    def stop(self):
+        self._stop = True
+
+    def run(self):
+        tick = 0
+        while not self._stop:
+            # Poll A-Life state every ~1.2s off the GUI thread
+            try:
+                r = self._session.get(f"http://127.0.0.1:{self.flask_port}/api/alife/state", timeout=0.4)
+                if r.status_code == 200:
+                    self.alife_ready.emit(r.json())
+                else:
+                    self.alife_offline.emit()
+            except Exception:
+                self.alife_offline.emit()
+
+            # Poll health badges every ~3.6s
+            if tick % 3 == 0:
+                b_ok = False
+                m_ok = False
+                try:
+                    b_ok = self._session.get(f"http://127.0.0.1:{self.flask_port}/health", timeout=0.35).status_code < 500
+                except Exception:
+                    pass
+                try:
+                    m_ok = self._session.get(f"http://127.0.0.1:{self.mateengine_port}/api/status", timeout=0.35).status_code < 500
+                except Exception:
+                    pass
+                self.health_ready.emit(b_ok, m_ok)
+
+            tick += 1
+            for _ in range(12):
+                if self._stop:
+                    break
+                self.msleep(100)
+
+
 class AlphaVisionStudioWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("AlphaVision // Studio")
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        # Avoid WA_TranslucentBackground so Windows DWM moves/scrolls/switches smoothly
         self.setMinimumSize(1020, 680)
         self.resize(1160, 740)
         self.setStyleSheet(MODERN_2026_QSS)
@@ -486,15 +537,15 @@ class AlphaVisionStudioWindow(QMainWindow):
         self._build_ui()
         self._load_into_ui()
 
-        self._health_timer = QTimer(self)
-        self._health_timer.timeout.connect(self._poll_health)
-        self._health_timer.start(3000)
-
-        self._alife_timer = QTimer(self)
-        self._alife_timer.timeout.connect(self._poll_alife_state)
-        self._alife_timer.start(1000)
-        self._poll_health()
-        self._poll_alife_state()
+        self._poll_thread = TelemetryPollThread(
+            self.config.ports.flask_port,
+            self.config.ports.mateengine_port,
+            self,
+        )
+        self._poll_thread.alife_ready.connect(self._apply_alife_data)
+        self._poll_thread.alife_offline.connect(self._set_alife_offline)
+        self._poll_thread.health_ready.connect(self._apply_health_badges)
+        self._poll_thread.start()
 
         if not self.config.setup_complete:
             QTimer.singleShot(150, self._on_open_wizard)
@@ -1436,6 +1487,8 @@ class AlphaVisionStudioWindow(QMainWindow):
                 ["tasklist", "/FO", "CSV", "/NH"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=4,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
@@ -1520,30 +1573,19 @@ class AlphaVisionStudioWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Live Health & A-Life Telemetry Polling
     # ------------------------------------------------------------------
-    def _poll_health(self):
-        self._check_pill(self.bridge_pill, f"http://127.0.0.1:{self.config.ports.flask_port}/health", "BRIDGE :5001")
-        self._check_pill(self.avatar_pill, f"http://127.0.0.1:{self.config.ports.mateengine_port}/api/status", "AVATAR :8787")
+    def _apply_health_badges(self, bridge_online: bool, avatar_online: bool):
+        self.bridge_pill.set_state("online" if bridge_online else "offline", "BRIDGE :5001")
+        self.avatar_pill.set_state("online" if avatar_online else "offline", "AVATAR :8787")
 
-    @staticmethod
-    def _check_pill(pill: StatusPill, url: str, label: str):
-        online = False
-        try:
-            r = requests.get(url, timeout=0.5)
-            online = r.status_code < 500
-        except requests.RequestException:
-            online = False
-        pill.set_state("online" if online else "offline", label)
+    def _poll_health(self):
+        # Polling runs asynchronously in TelemetryPollThread
+        pass
 
     def _poll_alife_state(self):
-        url = f"http://127.0.0.1:{self.config.ports.flask_port}/api/alife/state"
-        try:
-            r = requests.get(url, timeout=0.45)
-            if r.status_code != 200:
-                raise requests.RequestException(f"HTTP {r.status_code}")
-            data = r.json()
-        except Exception:
-            self._set_alife_offline()
-            return
+        # Polling runs asynchronously in TelemetryPollThread
+        pass
+
+    def _apply_alife_data(self, data: dict):
 
         mood = str(data.get("dominant_mood", "unknown")).upper()
         sleep_state = str(data.get("sleep_state", "unknown")).upper()
@@ -1712,6 +1754,9 @@ class AlphaVisionStudioWindow(QMainWindow):
         self.log_view.setTextCursor(cursor)
 
     def closeEvent(self, event):
+        if hasattr(self, "_poll_thread") and self._poll_thread.isRunning():
+            self._poll_thread.stop()
+            self._poll_thread.wait(1000)
         self._on_stop()
         if self._reaction_tester is not None:
             self._reaction_tester.stop()

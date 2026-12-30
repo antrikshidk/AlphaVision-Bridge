@@ -49,7 +49,7 @@ Free, open-source community perception, cognition, and voice bridge mod for **Ma
    ```bat
    install.bat
    ```
-   *(Or run `python bootstrap.py` directly; pass `--check` to verify without installing.)*
+   *(Or run `python bootstrap.py` directly; pass `--check` to verify without installing. `bootstrap.py` automatically downloads `bin/dnlib.dll` from NuGet if missing—since `*.dll` binaries are excluded from git—or prints the exact manual URL if offline.)*
 2. **Launch AlphaVision // Bridge:**
    ```bat
    python run.py
