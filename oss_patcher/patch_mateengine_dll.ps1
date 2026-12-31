@@ -118,7 +118,10 @@ Write-Host ("[DIAG] Resolved ChatRequest : {0}" -f ($(if ($null -ne $chatReq) { 
 if ($null -eq $bridge -or $null -eq $chatReq) {
     Write-Host ""
     Write-Host "[ERROR] Could not locate MateEngineBridge and/or ChatRequest in '$srcDll'."
-    Write-Host "        MateEngine 4.0.0 may have renamed or moved these classes."
+    Write-Host "        You may be running the Steam build (MateEngine 5.1.5+), which has refactored"
+    Write-Host "        Assembly-CSharp.dll classes and is currently unsupported."
+    Write-Host "        Please point the patcher at the GitHub release of MateEngine (4.0.0) instead:"
+    Write-Host "        https://github.com/shinyflvre/Mate-Engine/releases"
     $candidates = $allTypes | Where-Object {
         $_.Name -match "Bridge|Chat|Request|MateEngine" -or
         $_.FullName -match "Bridge|ChatRequest|MateEngine"

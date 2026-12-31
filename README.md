@@ -48,7 +48,7 @@ Free, open-source community perception, cognition, and voice bridge mod for **Ma
 - **Python 3.11+** ([python.org/downloads](https://www.python.org/downloads/) — check **"Add python.exe to PATH"** during install)
 - **Vision Brain:** A free **Gemini API key** ([aistudio.google.com](https://aistudio.google.com/apikey)) or a local OpenAI-compatible VLM server (**Ollama** / **LM Studio**)
 - **MateEngine:** Your own local installation ([shinyflvre/Mate-Engine Releases](https://github.com/shinyflvre/Mate-Engine/releases))
-  - *MateEngine 4.0.0 note:* The patcher (`oss_patcher/patch_mateengine_dll.ps1`) includes resilient class lookup + `[DIAG]` candidate reporting for 4.0.0+; if a patch step is skipped on a newer build, share the `[DIAG]` output in an issue so we can map renamed types.
+  - *Compatibility note:* `AlphaVision-Bridge v2.0` targets the **GitHub release of MateEngine (4.0.0)**. The **Steam build (5.1.5+)** has refactored `Assembly-CSharp.dll` classes (`MateEngineBridge` / `ChatRequest` removed) and is currently unsupported.
 - **.NET Framework 4** (`csc.exe`, preinstalled on Windows 10/11) for compiling local MateEngine helper patches
 - **Privacy Hotkey:** Press **`Ctrl+Shift+P`** at any time to hard-pause capture, Gemini uploads, and A-Life ticks
 - **Optional NVIDIA GPU acceleration:** Default install uses CPU `onnxruntime` so Intel/AMD systems install quickly. NVIDIA users who want CUDA acceleration can run `pip install "onnxruntime-gpu[cuda,cudnn]>=1.20.0"` inside `.venv`.
