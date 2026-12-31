@@ -72,8 +72,70 @@ Write-Host "Step 1: Restoring & loading clean base Assembly-CSharp.dll.orig..."
 $mod = [dnlib.DotNet.ModuleDefMD]::Load($srcDll)
 $coreMod = [dnlib.DotNet.ModuleDefMD]::Load($corePath)
 
+$allTypes = New-Object System.Collections.Generic.List[dnlib.DotNet.TypeDef]
+foreach ($t in $mod.Types) {
+    $allTypes.Add($t)
+    if ($t.NestedTypes) {
+        foreach ($nt in $t.NestedTypes) {
+            $allTypes.Add($nt)
+        }
+    }
+}
+
 $bridge = $mod.Find("MateEngineBridge", $true)
-$chatReq = $bridge.NestedTypes | Where-Object { $_.Name -eq "ChatRequest" }
+if ($null -eq $bridge) {
+    # MateEngine 4.0.0+ fallback: search by class name, HandleChat/ProcessChatMessage method, or ChatRequest owner
+    $bridge = $allTypes | Where-Object {
+        $_.Name -eq "MateEngineBridge" -or $_.FullName -like "*MateEngineBridge*"
+    } | Select-Object -First 1
+}
+if ($null -eq $bridge) {
+    $chatReqAny = $allTypes | Where-Object { $_.Name -eq "ChatRequest" } | Select-Object -First 1
+    if ($null -ne $chatReqAny -and $null -ne $chatReqAny.DeclaringType) {
+        $bridge = $chatReqAny.DeclaringType
+    }
+}
+if ($null -eq $bridge) {
+    $bridge = $allTypes | Where-Object {
+        $_.FindMethod("HandleChat") -ne $null -or
+        $_.FindMethod("ProcessChatMessage") -ne $null -or
+        $_.FindMethod("RouteRequest") -ne $null
+    } | Select-Object -First 1
+}
+
+$chatReq = $null
+if ($null -ne $bridge -and $bridge.NestedTypes) {
+    $chatReq = $bridge.NestedTypes | Where-Object { $_.Name -eq "ChatRequest" } | Select-Object -First 1
+}
+if ($null -eq $chatReq) {
+    $chatReq = $allTypes | Where-Object { $_.Name -eq "ChatRequest" } | Select-Object -First 1
+}
+
+Write-Host ("[DIAG] Loaded module: {0} ({1} types including nested)" -f $mod.Name, $allTypes.Count)
+Write-Host ("[DIAG] Resolved bridge type : {0}" -f ($(if ($null -ne $bridge) { $bridge.FullName } else { "<NOT FOUND>" })))
+Write-Host ("[DIAG] Resolved ChatRequest : {0}" -f ($(if ($null -ne $chatReq) { $chatReq.FullName } else { "<NOT FOUND>" })))
+
+if ($null -eq $bridge -or $null -eq $chatReq) {
+    Write-Host ""
+    Write-Host "[ERROR] Could not locate MateEngineBridge and/or ChatRequest in '$srcDll'."
+    Write-Host "        MateEngine 4.0.0 may have renamed or moved these classes."
+    $candidates = $allTypes | Where-Object {
+        $_.Name -match "Bridge|Chat|Request|MateEngine" -or
+        $_.FullName -match "Bridge|ChatRequest|MateEngine"
+    } | ForEach-Object { $_.FullName } | Sort-Object -Unique | Select-Object -First 40
+
+    if ($candidates) {
+        Write-Host "[DIAG] Candidate types matching Bridge/Chat/Request/MateEngine:"
+        foreach ($cName in $candidates) {
+            Write-Host "  - $cName"
+        }
+    } else {
+        Write-Host "[DIAG] No candidate types matched Bridge/Chat/Request/MateEngine."
+    }
+    exit 1
+}
+
+$bridgeFullName = $bridge.FullName
 
 # Add fields to ChatRequest
 $stringSig = $mod.CorLibTypes.String
@@ -695,10 +757,10 @@ try {
     $hasFadeCall = $vc.Body.Instructions | Where-Object { $_.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Call -and $_.Operand.ToString() -match "AlphaChatScrollFade::Attach" } | Select-Object -First 1
     if (-not $hasFadeCall) { throw "Verification failed: Attach call missing from LLMUnitySamples.ChatBot.Start()." }
 
-    $vr = $verifyMod.Find("MateEngineBridge", $true).FindMethod("RouteRequest")
+    $vr = $verifyMod.Find($bridgeFullName, $true).FindMethod("RouteRequest")
     $hasHealth = $vr.Body.Instructions | Where-Object { $_.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Ldstr -and $_.Operand -eq "/health" } | Select-Object -First 1
     $hasPing = $vr.Body.Instructions | Where-Object { $_.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Ldstr -and $_.Operand -eq "/ping" } | Select-Object -First 1
-    if (-not $hasHealth -or -not $hasPing) { throw "Verification failed: /health or /ping missing from MateEngineBridge.RouteRequest()." }
+    if (-not $hasHealth -or -not $hasPing) { throw "Verification failed: /health or /ping missing from $bridgeFullName.RouteRequest()." }
 
     foreach ($proxyTypeName in @("LLMUnitySamples.ChatBot", "SillyTavernLLMProxy", "SillyTavernChatAdapter")) {
         $vCtor = $verifyMod.Find($proxyTypeName, $true).FindMethod(".ctor")
