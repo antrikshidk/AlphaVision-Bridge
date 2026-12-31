@@ -160,220 +160,291 @@ if (-not ($chatReq.Fields | Where-Object { $_.Name -eq "add_to_chat" })) {
 
 Write-Host "Step 2: Patching HandleChat fallback normalization..."
 $handleChat = $bridge.FindMethod("HandleChat")
-$displayClass = $bridge.NestedTypes | Where-Object { $_.Name -like "*DisplayClass42_0*" }
-$dataField = $displayClass.Fields | Where-Object { $_.Name -eq "data" }
-$textField = $chatReq.Fields | Where-Object { $_.Name -eq "text" }
-$messageField = $chatReq.Fields | Where-Object { $_.Name -eq "message" }
-$charNameField = $chatReq.Fields | Where-Object { $_.Name -eq "characterName" }
-$senderField = $chatReq.Fields | Where-Object { $_.Name -eq "sender" }
-$showBubbleField = $chatReq.Fields | Where-Object { $_.Name -eq "showBubble" }
-$isBubbleField = $chatReq.Fields | Where-Object { $_.Name -eq "is_bubble" }
-$addToChatField = $chatReq.Fields | Where-Object { $_.Name -eq "add_to_chat" }
-
-# Grab existing IsNullOrEmpty MemberRef
-$isNullOrEmpty = $handleChat.Body.Instructions[12].Operand
-
-$lblCheckSender = [dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction()
-$lblCheckBubble = [dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction()
-$lblSetBubble = [dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction()
-$lblDone = $handleChat.Body.Instructions[9]
-
-$normInsts = New-Object System.Collections.Generic.List[dnlib.DotNet.Emit.Instruction]
-
-# Part 1: text fallback to message
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction())
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($textField))
-$normInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$isNullOrEmpty))
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brfalse.ToInstruction($lblCheckSender))
-
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction())
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($messageField))
-$normInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$isNullOrEmpty))
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brtrue.ToInstruction($lblCheckSender))
-
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction())
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction())
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($messageField))
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Stfld.ToInstruction($textField))
-
-# Part 2: characterName fallback to sender
-$normInsts.Add($lblCheckSender)
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($charNameField))
-$normInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$isNullOrEmpty))
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brfalse.ToInstruction($lblCheckBubble))
-
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction())
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($senderField))
-$normInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$isNullOrEmpty))
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brtrue.ToInstruction($lblCheckBubble))
-
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction())
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction())
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($senderField))
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Stfld.ToInstruction($charNameField))
-
-# Part 3: showBubble fallback to is_bubble || add_to_chat
-$normInsts.Add($lblCheckBubble)
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($showBubbleField))
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brtrue.ToInstruction($lblDone))
-
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction())
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($isBubbleField))
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brtrue.ToInstruction($lblSetBubble))
-
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction())
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($addToChatField))
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brfalse.ToInstruction($lblDone))
-
-$normInsts.Add($lblSetBubble)
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldc_I4_1.ToInstruction())
-$normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Stfld.ToInstruction($showBubbleField))
-
-for ($i = 0; $i -lt $normInsts.Count; $i++) {
-    $handleChat.Body.Instructions.Insert(9 + $i, $normInsts[$i])
+$displayClass = $null
+$dataField = $null
+if ($bridge.NestedTypes) {
+    foreach ($nt in $bridge.NestedTypes) {
+        $candField = $nt.Fields | Where-Object {
+            $_.Name -eq "data" -and $_.FieldType -and $_.FieldType.TypeName -eq $chatReq.Name
+        } | Select-Object -First 1
+        if ($null -ne $candField) {
+            $displayClass = $nt
+            $dataField = $candField
+            break
+        }
+    }
 }
-$handleChat.Body.SimplifyBranches()
-$handleChat.Body.OptimizeBranches()
-$handleChat.Body.OptimizeMacros()
-Write-Host "  HandleChat successfully patched with $($normInsts.Count) instructions."
+
+$textField = $chatReq.Fields | Where-Object { $_.Name -eq "text" } | Select-Object -First 1
+$messageField = $chatReq.Fields | Where-Object { $_.Name -eq "message" } | Select-Object -First 1
+$charNameField = $chatReq.Fields | Where-Object { $_.Name -eq "characterName" } | Select-Object -First 1
+$senderField = $chatReq.Fields | Where-Object { $_.Name -eq "sender" } | Select-Object -First 1
+$showBubbleField = $chatReq.Fields | Where-Object { $_.Name -eq "showBubble" } | Select-Object -First 1
+$isBubbleField = $chatReq.Fields | Where-Object { $_.Name -eq "is_bubble" } | Select-Object -First 1
+$addToChatField = $chatReq.Fields | Where-Object { $_.Name -eq "add_to_chat" } | Select-Object -First 1
+
+$isNullOrEmpty = $null
+$step2InsertIdx = -1
+if ($null -ne $handleChat -and $handleChat.HasBody) {
+    $hcInsts = $handleChat.Body.Instructions
+    $isNullOrEmptyInst = $hcInsts | Where-Object {
+        $_.Operand -ne $null -and $_.Operand.ToString() -match "IsNullOrEmpty"
+    } | Select-Object -First 1
+    if ($null -ne $isNullOrEmptyInst) {
+        $isNullOrEmpty = $isNullOrEmptyInst.Operand
+    } else {
+        $strIsNull = [string].GetMethod("IsNullOrEmpty", [type[]]@([string]))
+        if ($null -ne $strIsNull) { $isNullOrEmpty = $mod.Import($strIsNull) }
+    }
+    # Locate first instruction after storing ChatRequest into display-class `data` field
+    for ($i = 0; $i -lt $hcInsts.Count; $i++) {
+        if ($hcInsts[$i].OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Stfld -and
+            $null -ne $dataField -and $hcInsts[$i].Operand -eq $dataField) {
+            $step2InsertIdx = $i + 1
+            break
+        }
+    }
+    if ($step2InsertIdx -lt 0 -and $hcInsts.Count -gt 9) {
+        $step2InsertIdx = 9
+    }
+}
+
+if (
+    $null -eq $handleChat -or -not $handleChat.HasBody -or
+    $null -eq $displayClass -or $null -eq $dataField -or
+    $null -eq $isNullOrEmpty -or $step2InsertIdx -lt 0 -or
+    $step2InsertIdx -ge $handleChat.Body.Instructions.Count -or
+    $null -eq $textField -or $null -eq $messageField -or
+    $null -eq $charNameField -or $null -eq $senderField -or
+    $null -eq $showBubbleField -or $null -eq $isBubbleField -or $null -eq $addToChatField
+) {
+    Write-Host "[WARN] [SKIP] Step 2: HandleChat / DisplayClass(data: ChatRequest) layout differs in this MateEngine build."
+} else {
+    Write-Host ("[DIAG] Step 2 display class: {0} | insertIdx={1}" -f $displayClass.FullName, $step2InsertIdx)
+    $lblCheckSender = [dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction()
+    $lblCheckBubble = [dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction()
+    $lblSetBubble = [dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction()
+    $lblDone = $handleChat.Body.Instructions[$step2InsertIdx]
+
+    $normInsts = New-Object System.Collections.Generic.List[dnlib.DotNet.Emit.Instruction]
+
+    # Part 1: text fallback to message
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction())
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($textField))
+    $normInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$isNullOrEmpty))
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brfalse.ToInstruction($lblCheckSender))
+
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction())
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($messageField))
+    $normInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$isNullOrEmpty))
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brtrue.ToInstruction($lblCheckSender))
+
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction())
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction())
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($messageField))
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Stfld.ToInstruction($textField))
+
+    # Part 2: characterName fallback to sender
+    $normInsts.Add($lblCheckSender)
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($charNameField))
+    $normInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$isNullOrEmpty))
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brfalse.ToInstruction($lblCheckBubble))
+
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction())
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($senderField))
+    $normInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$isNullOrEmpty))
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brtrue.ToInstruction($lblCheckBubble))
+
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction())
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction())
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($senderField))
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Stfld.ToInstruction($charNameField))
+
+    # Part 3: showBubble fallback to is_bubble || add_to_chat
+    $normInsts.Add($lblCheckBubble)
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($showBubbleField))
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brtrue.ToInstruction($lblDone))
+
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction())
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($isBubbleField))
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brtrue.ToInstruction($lblSetBubble))
+
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc_0.ToInstruction())
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($addToChatField))
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brfalse.ToInstruction($lblDone))
+
+    $normInsts.Add($lblSetBubble)
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($dataField))
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldc_I4_1.ToInstruction())
+    $normInsts.Add([dnlib.DotNet.Emit.OpCodes]::Stfld.ToInstruction($showBubbleField))
+
+    for ($i = 0; $i -lt $normInsts.Count; $i++) {
+        $handleChat.Body.Instructions.Insert($step2InsertIdx + $i, $normInsts[$i])
+    }
+    $handleChat.Body.SimplifyBranches()
+    $handleChat.Body.OptimizeBranches()
+    $handleChat.Body.OptimizeMacros()
+    Write-Host "  HandleChat successfully patched with $($normInsts.Count) instructions."
+}
 
 Write-Host "Step 3: Patching ProcessChatMessage to include inactive ChatBot and activate hierarchy..."
 $procChat = $bridge.FindMethod("ProcessChatMessage")
+$cbType = $mod.Find("LLMUnitySamples.ChatBot", $true)
+$objType = $coreMod.Find("UnityEngine.Object", $true)
+$findMethod = $null
+if ($null -ne $objType) {
+    $findMethod = $objType.Methods | Where-Object {
+        $_.Name -eq "FindFirstObjectByType" -and
+        $_.GenericParameters.Count -eq 1 -and
+        $_.Parameters.Count -eq 1 -and
+        $_.Parameters[0].Type.TypeName -eq "FindObjectsInactive"
+    } | Select-Object -First 1
+}
 $ffIdx = -1
-for ($i = 0; $i -lt $procChat.Body.Instructions.Count; $i++) {
-    $inst = $procChat.Body.Instructions[$i]
-    if ($inst.Operand -ne $null -and $inst.Operand.ToString() -like "*FindFirstObjectByType*") {
-        $ffIdx = $i
-        break
+if ($null -ne $procChat -and $procChat.HasBody) {
+    for ($i = 0; $i -lt $procChat.Body.Instructions.Count; $i++) {
+        $inst = $procChat.Body.Instructions[$i]
+        if ($inst.Operand -ne $null -and $inst.Operand.ToString() -like "*FindFirstObjectByType*") {
+            $ffIdx = $i
+            break
+        }
     }
 }
-Write-Host "  FindFirstObjectByType found at index $ffIdx"
-
-# Build MethodSpec for FindFirstObjectByType<ChatBot>(FindObjectsInactive)
-$objType = $coreMod.Find("UnityEngine.Object", $true)
-$findMethod = $objType.Methods | Where-Object { 
-    $_.Name -eq "FindFirstObjectByType" -and 
-    $_.GenericParameters.Count -eq 1 -and 
-    $_.Parameters.Count -eq 1 -and 
-    $_.Parameters[0].Type.TypeName -eq "FindObjectsInactive" 
-}
-$cbType = $mod.Find("LLMUnitySamples.ChatBot", $true)
-$cbSig = New-Object dnlib.DotNet.ClassSig($cbType)
-$spec = New-Object dnlib.DotNet.MethodSpecUser($mod.Import($findMethod), (New-Object dnlib.DotNet.GenericInstMethodSig($cbSig)))
-
-# Component & Transform & GameObject methods
-$compType = $coreMod.Find("UnityEngine.Component", $true)
-$getTrans = $mod.Import($compType.FindMethod("get_transform"))
-$getGo = $mod.Import($compType.FindMethod("get_gameObject"))
-
-$transType = $coreMod.Find("UnityEngine.Transform", $true)
-$getParent = $mod.Import($transType.FindMethod("get_parent"))
-
-$goType = $coreMod.Find("UnityEngine.GameObject", $true)
-$getActiveSelf = $mod.Import($goType.FindMethod("get_activeSelf"))
-$setActive = $mod.Import($goType.FindMethod("SetActive"))
-
-$opIneq = $mod.Import($objType.FindMethod("op_Inequality"))
-
-# Add a local variable for Transform traversal
-$transLocal = New-Object dnlib.DotNet.Emit.Local($mod.Import((New-Object dnlib.DotNet.ClassSig($transType))))
-$procChat.Body.Variables.Add($transLocal)
-$transLocalIdx = $procChat.Body.Variables.Count - 1
-
-# Insert ldc.i4.1 before $ffIdx and change call operand to $spec
-$procChat.Body.Instructions.Insert($ffIdx, [dnlib.DotNet.Emit.OpCodes]::Ldc_I4_1.ToInstruction())
-$procChat.Body.Instructions[$ffIdx + 1].Operand = $spec
-
-# Target position right after brfalse.s IL_0183
-$activeInstIdx = $ffIdx + 5
-$lblAfterActive = $procChat.Body.Instructions[$activeInstIdx]
-
-$lblLoop = [dnlib.DotNet.Emit.OpCodes]::Ldloc.ToInstruction($transLocal)
-$lblLoopDone = $lblAfterActive
-$lblNext = [dnlib.DotNet.Emit.OpCodes]::Ldloc.ToInstruction($transLocal)
-
-$actInsts = New-Object System.Collections.Generic.List[dnlib.DotNet.Emit.Instruction]
-
-# Transform t = chatBot.transform
-$actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc.ToInstruction($procChat.Body.Variables[4]))
-$actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Callvirt.ToInstruction($getTrans))
-$actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Stloc.ToInstruction($transLocal))
-
-# L_LOOP:
-$actInsts.Add($lblLoop)
-$actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldnull.ToInstruction())
-$actInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$opIneq))
-$actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brfalse.ToInstruction($lblLoopDone))
-
-# if (!t.gameObject.activeSelf) t.gameObject.SetActive(true);
-$actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc.ToInstruction($transLocal))
-$actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Callvirt.ToInstruction($getGo))
-$actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Callvirt.ToInstruction($getActiveSelf))
-$actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brtrue.ToInstruction($lblNext))
-
-$actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc.ToInstruction($transLocal))
-$actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Callvirt.ToInstruction($getGo))
-$actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldc_I4_1.ToInstruction())
-$actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Callvirt.ToInstruction($setActive))
-
-# L_NEXT: t = t.parent
-$actInsts.Add($lblNext)
-$actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Callvirt.ToInstruction($getParent))
-$actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Stloc.ToInstruction($transLocal))
-$actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Br.ToInstruction($lblLoop))
-
-for ($i = 0; $i -lt $actInsts.Count; $i++) {
-    $procChat.Body.Instructions.Insert($activeInstIdx + $i, $actInsts[$i])
+$chatBotLocal = $null
+$activeInstIdx = -1
+if ($null -ne $procChat -and $procChat.HasBody -and $null -ne $cbType -and $ffIdx -ge 0) {
+    $chatBotLocal = $procChat.Body.Variables | Where-Object {
+        $_.Type -and $_.Type.TypeName -eq $cbType.Name
+    } | Select-Object -First 1
+    for ($j = $ffIdx + 1; $j -lt [Math]::Min($ffIdx + 12, $procChat.Body.Instructions.Count); $j++) {
+        $op = $procChat.Body.Instructions[$j].OpCode
+        if ($op -eq [dnlib.DotNet.Emit.OpCodes]::Brfalse -or $op -eq [dnlib.DotNet.Emit.OpCodes]::Brfalse_S) {
+            $activeInstIdx = $j + 2  # after brfalse target block guard
+            break
+        }
+    }
 }
 
-$procChat.Body.SimplifyBranches()
-$procChat.Body.OptimizeBranches()
-$procChat.Body.OptimizeMacros()
-Write-Host "  ProcessChatMessage hierarchy activation inserted successfully."
+if (
+    $null -eq $procChat -or -not $procChat.HasBody -or
+    $ffIdx -lt 0 -or $null -eq $findMethod -or $null -eq $cbType -or
+    $null -eq $chatBotLocal -or $activeInstIdx -lt 0 -or
+    $activeInstIdx -ge $procChat.Body.Instructions.Count
+) {
+    Write-Host "[WARN] [SKIP] Step 3: ProcessChatMessage / FindFirstObjectByType<ChatBot> pattern not found (ffIdx=$ffIdx)."
+} else {
+    Write-Host "  FindFirstObjectByType found at index $ffIdx"
+    $cbSig = New-Object dnlib.DotNet.ClassSig($cbType)
+    $spec = New-Object dnlib.DotNet.MethodSpecUser($mod.Import($findMethod), (New-Object dnlib.DotNet.GenericInstMethodSig($cbSig)))
+
+    $compType = $coreMod.Find("UnityEngine.Component", $true)
+    $getTrans = $mod.Import($compType.FindMethod("get_transform"))
+    $getGo = $mod.Import($compType.FindMethod("get_gameObject"))
+
+    $transType = $coreMod.Find("UnityEngine.Transform", $true)
+    $getParent = $mod.Import($transType.FindMethod("get_parent"))
+
+    $goType = $coreMod.Find("UnityEngine.GameObject", $true)
+    $getActiveSelf = $mod.Import($goType.FindMethod("get_activeSelf"))
+    $setActive = $mod.Import($goType.FindMethod("SetActive"))
+
+    $opIneq = $mod.Import($objType.FindMethod("op_Inequality"))
+
+    $transLocal = New-Object dnlib.DotNet.Emit.Local($mod.Import((New-Object dnlib.DotNet.ClassSig($transType))))
+    $procChat.Body.Variables.Add($transLocal)
+
+    # Insert ldc.i4.1 before $ffIdx and change call operand to $spec
+    $procChat.Body.Instructions.Insert($ffIdx, [dnlib.DotNet.Emit.OpCodes]::Ldc_I4_1.ToInstruction())
+    $procChat.Body.Instructions[$ffIdx + 1].Operand = $spec
+
+    $lblAfterActive = $procChat.Body.Instructions[$activeInstIdx]
+    $lblLoop = [dnlib.DotNet.Emit.OpCodes]::Ldloc.ToInstruction($transLocal)
+    $lblLoopDone = $lblAfterActive
+    $lblNext = [dnlib.DotNet.Emit.OpCodes]::Ldloc.ToInstruction($transLocal)
+
+    $actInsts = New-Object System.Collections.Generic.List[dnlib.DotNet.Emit.Instruction]
+    $actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc.ToInstruction($chatBotLocal))
+    $actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Callvirt.ToInstruction($getTrans))
+    $actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Stloc.ToInstruction($transLocal))
+
+    $actInsts.Add($lblLoop)
+    $actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldnull.ToInstruction())
+    $actInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$opIneq))
+    $actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brfalse.ToInstruction($lblLoopDone))
+
+    $actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc.ToInstruction($transLocal))
+    $actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Callvirt.ToInstruction($getGo))
+    $actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Callvirt.ToInstruction($getActiveSelf))
+    $actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brtrue.ToInstruction($lblNext))
+
+    $actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldloc.ToInstruction($transLocal))
+    $actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Callvirt.ToInstruction($getGo))
+    $actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldc_I4_1.ToInstruction())
+    $actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Callvirt.ToInstruction($setActive))
+
+    $actInsts.Add($lblNext)
+    $actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Callvirt.ToInstruction($getParent))
+    $actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Stloc.ToInstruction($transLocal))
+    $actInsts.Add([dnlib.DotNet.Emit.OpCodes]::Br.ToInstruction($lblLoop))
+
+    for ($i = 0; $i -lt $actInsts.Count; $i++) {
+        $procChat.Body.Instructions.Insert($activeInstIdx + $i, $actInsts[$i])
+    }
+
+    $procChat.Body.SimplifyBranches()
+    $procChat.Body.OptimizeBranches()
+    $procChat.Body.OptimizeMacros()
+    Write-Host "  ProcessChatMessage hierarchy activation inserted successfully."
+}
 
 Write-Host "Step 4: Hardening ChatBot.AllowInput against null inputBubble..."
-$allowInput = $cbType.FindMethod("AllowInput")
-# Currently:
-# [0] ldarg.0
-# [1] ldc.i4.0
-# [2] stfld blockInput
-# [3] ldarg.0
-# [4] ldfld inputBubble
-# [5] callvirt ReActivateInputField
-# [6] ret
-$inputBubbleField = $cbType.Fields | Where-Object { $_.Name -eq "inputBubble" }
-$blockInputField = $cbType.Fields | Where-Object { $_.Name -eq "blockInput" }
-$reActMethod = $allowInput.Body.Instructions[5].Operand
+$allowInput = if ($null -ne $cbType) { $cbType.FindMethod("AllowInput") } else { $null }
+$inputBubbleField = if ($null -ne $cbType) { $cbType.Fields | Where-Object { $_.Name -eq "inputBubble" } | Select-Object -First 1 } else { $null }
+$blockInputField = if ($null -ne $cbType) { $cbType.Fields | Where-Object { $_.Name -eq "blockInput" } | Select-Object -First 1 } else { $null }
+$reActInst = $null
+if ($null -ne $allowInput -and $allowInput.HasBody) {
+    $reActInst = $allowInput.Body.Instructions | Where-Object {
+        $_.Operand -ne $null -and $_.Operand.ToString() -match "ReActivateInputField"
+    } | Select-Object -First 1
+}
 
-$allowInput.Body.Instructions.Clear()
-$lblCallReAct = [dnlib.DotNet.Emit.OpCodes]::Ldarg_0.ToInstruction()
-$allowInput.Body.Instructions.Add([dnlib.DotNet.Emit.OpCodes]::Ldarg_0.ToInstruction())
-$allowInput.Body.Instructions.Add([dnlib.DotNet.Emit.OpCodes]::Ldc_I4_0.ToInstruction())
-$allowInput.Body.Instructions.Add([dnlib.DotNet.Emit.OpCodes]::Stfld.ToInstruction($blockInputField))
-$allowInput.Body.Instructions.Add([dnlib.DotNet.Emit.OpCodes]::Ldarg_0.ToInstruction())
-$allowInput.Body.Instructions.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($inputBubbleField))
-$allowInput.Body.Instructions.Add([dnlib.DotNet.Emit.OpCodes]::Brtrue.ToInstruction($lblCallReAct))
-$allowInput.Body.Instructions.Add([dnlib.DotNet.Emit.OpCodes]::Ret.ToInstruction())
-$allowInput.Body.Instructions.Add($lblCallReAct)
-$allowInput.Body.Instructions.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($inputBubbleField))
-$allowInput.Body.Instructions.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Callvirt, [dnlib.DotNet.IMethod]$reActMethod))
-$allowInput.Body.Instructions.Add([dnlib.DotNet.Emit.OpCodes]::Ret.ToInstruction())
-$allowInput.Body.SimplifyBranches()
-$allowInput.Body.OptimizeBranches()
-$allowInput.Body.OptimizeMacros()
-Write-Host "  ChatBot.AllowInput null-check hardened successfully."
+if (
+    $null -eq $allowInput -or -not $allowInput.HasBody -or
+    $null -eq $inputBubbleField -or $null -eq $blockInputField -or
+    $null -eq $reActInst
+) {
+    Write-Host "[WARN] [SKIP] Step 4: ChatBot.AllowInput / ReActivateInputField pattern not found."
+} else {
+    $reActMethod = $reActInst.Operand
+    $allowInput.Body.Instructions.Clear()
+    $lblCallReAct = [dnlib.DotNet.Emit.OpCodes]::Ldarg_0.ToInstruction()
+    $allowInput.Body.Instructions.Add([dnlib.DotNet.Emit.OpCodes]::Ldarg_0.ToInstruction())
+    $allowInput.Body.Instructions.Add([dnlib.DotNet.Emit.OpCodes]::Ldc_I4_0.ToInstruction())
+    $allowInput.Body.Instructions.Add([dnlib.DotNet.Emit.OpCodes]::Stfld.ToInstruction($blockInputField))
+    $allowInput.Body.Instructions.Add([dnlib.DotNet.Emit.OpCodes]::Ldarg_0.ToInstruction())
+    $allowInput.Body.Instructions.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($inputBubbleField))
+    $allowInput.Body.Instructions.Add([dnlib.DotNet.Emit.OpCodes]::Brtrue.ToInstruction($lblCallReAct))
+    $allowInput.Body.Instructions.Add([dnlib.DotNet.Emit.OpCodes]::Ret.ToInstruction())
+    $allowInput.Body.Instructions.Add($lblCallReAct)
+    $allowInput.Body.Instructions.Add([dnlib.DotNet.Emit.OpCodes]::Ldfld.ToInstruction($inputBubbleField))
+    $allowInput.Body.Instructions.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Callvirt, [dnlib.DotNet.IMethod]$reActMethod))
+    $allowInput.Body.Instructions.Add([dnlib.DotNet.Emit.OpCodes]::Ret.ToInstruction())
+    $allowInput.Body.SimplifyBranches()
+    $allowInput.Body.OptimizeBranches()
+    $allowInput.Body.OptimizeMacros()
+    Write-Host "  ChatBot.AllowInput null-check hardened successfully."
+}
 
 Write-Host "Step 5: Compiling and injecting helper MonoBehaviours (AlphaSpontaneousToggle + AlphaChatScrollFade)..."
 $cscPath = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
@@ -623,108 +694,133 @@ function Inject-HelperMonoBehaviour {
 }
 
 # 5A. AlphaSpontaneousToggle -> SettingsHandlerToggles.Start()
-$newToggleType = Inject-HelperMonoBehaviour -CsFileName "AlphaSpontaneousToggle.cs" -TypeName "AlphaSpontaneousToggle"
-$settingsToggles = $mod.Find("SettingsHandlerToggles", $true)
-if ($null -eq $settingsToggles) { throw "SettingsHandlerToggles type not found in Assembly-CSharp.dll" }
-$discordField = $settingsToggles.Fields | Where-Object { $_.Name -eq "enableDiscordRPCToggle" } | Select-Object -First 1
-if ($null -eq $discordField) { throw "SettingsHandlerToggles.enableDiscordRPCToggle field not found." }
-$settingsStart = $settingsToggles.FindMethod("Start")
-if ($null -eq $settingsStart -or -not $settingsStart.HasBody) { throw "SettingsHandlerToggles.Start() not found." }
-$attachToggleMethod = $newToggleType.FindMethod("AttachBelow")
-if ($null -eq $attachToggleMethod) { throw "AlphaSpontaneousToggle.AttachBelow not found after clone." }
-
-$sBody = $settingsStart.Body
-$sBody.SimplifyMacros($settingsStart.Parameters)
-$sBody.SimplifyBranches()
-$instrs = $sBody.Instructions
-$retIdx = -1
-for ($i = $instrs.Count - 1; $i -ge 0; $i--) {
-    if ($instrs[$i].OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Ret) { $retIdx = $i; break }
+$didStep5A = $false
+try {
+    $newToggleType = Inject-HelperMonoBehaviour -CsFileName "AlphaSpontaneousToggle.cs" -TypeName "AlphaSpontaneousToggle"
+    $settingsToggles = $mod.Find("SettingsHandlerToggles", $true)
+    $discordField = if ($null -ne $settingsToggles) { $settingsToggles.Fields | Where-Object { $_.Name -eq "enableDiscordRPCToggle" } | Select-Object -First 1 } else { $null }
+    $settingsStart = if ($null -ne $settingsToggles) { $settingsToggles.FindMethod("Start") } else { $null }
+    $attachToggleMethod = if ($null -ne $newToggleType) { $newToggleType.FindMethod("AttachBelow") } else { $null }
+    if ($null -eq $settingsToggles -or $null -eq $discordField -or $null -eq $settingsStart -or -not $settingsStart.HasBody -or $null -eq $attachToggleMethod) {
+        Write-Host "[WARN] [SKIP] Step 5A: SettingsHandlerToggles / enableDiscordRPCToggle / Start() not found."
+    } else {
+        $sBody = $settingsStart.Body
+        $sBody.SimplifyMacros($settingsStart.Parameters)
+        $sBody.SimplifyBranches()
+        $instrs = $sBody.Instructions
+        $retIdx = -1
+        for ($i = $instrs.Count - 1; $i -ge 0; $i--) {
+            if ($instrs[$i].OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Ret) { $retIdx = $i; break }
+        }
+        if ($retIdx -lt 0) {
+            Write-Host "[WARN] [SKIP] Step 5A: Could not find final ret in SettingsHandlerToggles.Start()."
+        } else {
+            $retIns = $instrs[$retIdx]
+            $retIns.OpCode = [dnlib.DotNet.Emit.OpCodes]::Ldarg_0
+            $retIns.Operand = $null
+            $instrs.Insert($retIdx + 1, [dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Ldfld, $discordField))
+            $instrs.Insert($retIdx + 2, [dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$attachToggleMethod))
+            $instrs.Insert($retIdx + 3, [dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Ret))
+            $sBody.OptimizeBranches()
+            $sBody.OptimizeMacros()
+            $didStep5A = $true
+            Write-Host "  AlphaSpontaneousToggle injected and hooked into SettingsHandlerToggles.Start()."
+        }
+    }
+} catch {
+    Write-Host "[WARN] [SKIP] Step 5A failed: $($_.Exception.Message)"
 }
-if ($retIdx -lt 0) { throw "Could not find final ret in SettingsHandlerToggles.Start()" }
-$retIns = $instrs[$retIdx]
-$retIns.OpCode = [dnlib.DotNet.Emit.OpCodes]::Ldarg_0
-$retIns.Operand = $null
-$instrs.Insert($retIdx + 1, [dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Ldfld, $discordField))
-$instrs.Insert($retIdx + 2, [dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$attachToggleMethod))
-$instrs.Insert($retIdx + 3, [dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Ret))
-$sBody.OptimizeBranches()
-$sBody.OptimizeMacros()
-Write-Host "  AlphaSpontaneousToggle injected and hooked into SettingsHandlerToggles.Start()."
 
 # 5B. AlphaChatScrollFade -> LLMUnitySamples.ChatBot.Start()
-$newFadeType = Inject-HelperMonoBehaviour -CsFileName "AlphaChatScrollFade.cs" -TypeName "AlphaChatScrollFade"
-$chatBotType = $mod.Find("LLMUnitySamples.ChatBot", $true)
-if ($null -eq $chatBotType) { throw "LLMUnitySamples.ChatBot type not found in Assembly-CSharp.dll" }
-$chatStart = $chatBotType.FindMethod("Start")
-if ($null -eq $chatStart -or -not $chatStart.HasBody) { throw "LLMUnitySamples.ChatBot.Start() not found." }
-$attachFadeMethod = $newFadeType.FindMethod("Attach")
-if ($null -eq $attachFadeMethod) { throw "AlphaChatScrollFade.Attach not found after clone." }
-
-$cBody = $chatStart.Body
-$cBody.SimplifyMacros($chatStart.Parameters)
-$cBody.SimplifyBranches()
-$cInstrs = $cBody.Instructions
-$cRetIdx = -1
-for ($i = $cInstrs.Count - 1; $i -ge 0; $i--) {
-    if ($cInstrs[$i].OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Ret) { $cRetIdx = $i; break }
+$didStep5B = $false
+try {
+    $newFadeType = Inject-HelperMonoBehaviour -CsFileName "AlphaChatScrollFade.cs" -TypeName "AlphaChatScrollFade"
+    $chatBotType = $mod.Find("LLMUnitySamples.ChatBot", $true)
+    $chatStart = if ($null -ne $chatBotType) { $chatBotType.FindMethod("Start") } else { $null }
+    $attachFadeMethod = if ($null -ne $newFadeType) { $newFadeType.FindMethod("Attach") } else { $null }
+    if ($null -eq $chatBotType -or $null -eq $chatStart -or -not $chatStart.HasBody -or $null -eq $attachFadeMethod) {
+        Write-Host "[WARN] [SKIP] Step 5B: LLMUnitySamples.ChatBot.Start() or AlphaChatScrollFade.Attach not found."
+    } else {
+        $cBody = $chatStart.Body
+        $cBody.SimplifyMacros($chatStart.Parameters)
+        $cBody.SimplifyBranches()
+        $cInstrs = $cBody.Instructions
+        $cRetIdx = -1
+        for ($i = $cInstrs.Count - 1; $i -ge 0; $i--) {
+            if ($cInstrs[$i].OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Ret) { $cRetIdx = $i; break }
+        }
+        if ($cRetIdx -lt 0) {
+            Write-Host "[WARN] [SKIP] Step 5B: Could not find final ret in ChatBot.Start()."
+        } else {
+            $cRetIns = $cInstrs[$cRetIdx]
+            $cRetIns.OpCode = [dnlib.DotNet.Emit.OpCodes]::Ldarg_0
+            $cRetIns.Operand = $null
+            $cInstrs.Insert($cRetIdx + 1, [dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$attachFadeMethod))
+            $cInstrs.Insert($cRetIdx + 2, [dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Ret))
+            $cBody.OptimizeBranches()
+            $cBody.OptimizeMacros()
+            $didStep5B = $true
+            Write-Host "  AlphaChatScrollFade injected and hooked into LLMUnitySamples.ChatBot.Start()."
+        }
+    }
+} catch {
+    Write-Host "[WARN] [SKIP] Step 5B failed: $($_.Exception.Message)"
 }
-if ($cRetIdx -lt 0) { throw "Could not find final ret in ChatBot.Start()" }
-$cRetIns = $cInstrs[$cRetIdx]
-$cRetIns.OpCode = [dnlib.DotNet.Emit.OpCodes]::Ldarg_0
-$cRetIns.Operand = $null
-$cInstrs.Insert($cRetIdx + 1, [dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$attachFadeMethod))
-$cInstrs.Insert($cRetIdx + 2, [dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Ret))
-$cBody.OptimizeBranches()
-$cBody.OptimizeMacros()
-Write-Host "  AlphaChatScrollFade injected and hooked into LLMUnitySamples.ChatBot.Start()."
 
-Write-Host "Step 5C: Exposing /health and /ping endpoints in MateEngineBridge.RouteRequest..."
+Write-Host "Step 5C: Exposing /health and /ping endpoints in $bridgeFullName.RouteRequest..."
+$didStep5C = $false
 $routeReq = $bridge.FindMethod("RouteRequest")
 $handleStatus = $bridge.FindMethod("HandleStatus")
-if ($null -eq $routeReq -or -not $routeReq.HasBody) { throw "MateEngineBridge.RouteRequest not found." }
-if ($null -eq $handleStatus) { throw "MateEngineBridge.HandleStatus not found." }
-
 $strEqMethod = [string].GetMethod("op_Equality", [type[]]@([string], [string]))
-if ($null -eq $strEqMethod) { throw "System.String::op_Equality not found." }
-$strEqRef = $mod.Import($strEqMethod)
+if ($null -eq $routeReq -or -not $routeReq.HasBody -or $null -eq $handleStatus -or $null -eq $strEqMethod) {
+    Write-Host "[WARN] [SKIP] Step 5C: $bridgeFullName.RouteRequest / HandleStatus not found."
+} else {
+    $strEqRef = $mod.Import($strEqMethod)
+    $rBody = $routeReq.Body
+    $rBody.SimplifyMacros($routeReq.Parameters)
+    $rBody.SimplifyBranches()
+    $rInstrs = $rBody.Instructions
 
-$rBody = $routeReq.Body
-$rBody.SimplifyMacros($routeReq.Parameters)
-$rBody.SimplifyBranches()
-$rInstrs = $rBody.Instructions
+    $origFirst = $rInstrs[0]
+    $lblHealth = [dnlib.DotNet.Emit.OpCodes]::Ldarg_0.ToInstruction()
 
-$origFirst = $rInstrs[0]
-$lblHealth = [dnlib.DotNet.Emit.OpCodes]::Ldarg_0.ToInstruction()
+    $healthInsts = New-Object System.Collections.Generic.List[dnlib.DotNet.Emit.Instruction]
+    $healthInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldarg_1.ToInstruction())
+    $healthInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Ldstr, "/health"))
+    $healthInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$strEqRef))
+    $healthInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brtrue.ToInstruction($lblHealth))
 
-$healthInsts = New-Object System.Collections.Generic.List[dnlib.DotNet.Emit.Instruction]
-$healthInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldarg_1.ToInstruction())
-$healthInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Ldstr, "/health"))
-$healthInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$strEqRef))
-$healthInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brtrue.ToInstruction($lblHealth))
+    $healthInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldarg_1.ToInstruction())
+    $healthInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Ldstr, "/ping"))
+    $healthInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$strEqRef))
+    $healthInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brfalse.ToInstruction($origFirst))
 
-$healthInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ldarg_1.ToInstruction())
-$healthInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Ldstr, "/ping"))
-$healthInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$strEqRef))
-$healthInsts.Add([dnlib.DotNet.Emit.OpCodes]::Brfalse.ToInstruction($origFirst))
+    $healthInsts.Add($lblHealth)
+    $healthInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$handleStatus))
+    $healthInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ret.ToInstruction())
 
-$healthInsts.Add($lblHealth)
-$healthInsts.Add([dnlib.DotNet.Emit.Instruction]::Create([dnlib.DotNet.Emit.OpCodes]::Call, [dnlib.DotNet.IMethod]$handleStatus))
-$healthInsts.Add([dnlib.DotNet.Emit.OpCodes]::Ret.ToInstruction())
-
-for ($i = 0; $i -lt $healthInsts.Count; $i++) {
-    $rInstrs.Insert($i, $healthInsts[$i])
+    for ($i = 0; $i -lt $healthInsts.Count; $i++) {
+        $rInstrs.Insert($i, $healthInsts[$i])
+    }
+    $rBody.OptimizeBranches()
+    $rBody.OptimizeMacros()
+    $didStep5C = $true
+    Write-Host "  /health and /ping routes injected into $bridgeFullName.RouteRequest."
 }
-$rBody.OptimizeBranches()
-$rBody.OptimizeMacros()
-Write-Host "  /health and /ping routes injected into MateEngineBridge.RouteRequest."
 
 Write-Host "Step 5D: Routing MateEngine direct chat clients from :8000 to AlphaVision Bridge (:5001)..."
+$rewrittenProxies = @()
 foreach ($proxyTypeName in @("LLMUnitySamples.ChatBot", "SillyTavernLLMProxy", "SillyTavernChatAdapter")) {
     $pt = $mod.Find($proxyTypeName, $true)
-    if ($null -eq $pt) { throw "$proxyTypeName not found in Assembly-CSharp.dll" }
+    if ($null -eq $pt) {
+        Write-Host "[WARN] [SKIP] Step 5D: $proxyTypeName not found in Assembly-CSharp.dll."
+        continue
+    }
     $ctor = $pt.FindMethod(".ctor")
-    if ($null -eq $ctor -or -not $ctor.HasBody) { throw "$proxyTypeName..ctor not found." }
+    if ($null -eq $ctor -or -not $ctor.HasBody) {
+        Write-Host "[WARN] [SKIP] Step 5D: $proxyTypeName..ctor not found."
+        continue
+    }
     $rewritten = 0
     foreach ($ins in $ctor.Body.Instructions) {
         if ($ins.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Ldstr -and $ins.Operand -eq "http://127.0.0.1:8000") {
@@ -732,8 +828,12 @@ foreach ($proxyTypeName in @("LLMUnitySamples.ChatBot", "SillyTavernLLMProxy", "
             $rewritten++
         }
     }
-    if ($rewritten -eq 0) { throw "Expected http://127.0.0.1:8000 literal not found in $proxyTypeName..ctor" }
-    Write-Host "  Rewrote $proxyTypeName..ctor URL to http://127.0.0.1:5001 ($rewritten literal)."
+    if ($rewritten -eq 0) {
+        Write-Host "[WARN] [SKIP] Step 5D: http://127.0.0.1:8000 literal not found in $proxyTypeName..ctor."
+    } else {
+        $rewrittenProxies += $proxyTypeName
+        Write-Host "  Rewrote $proxyTypeName..ctor URL to http://127.0.0.1:5001 ($rewritten literal)."
+    }
 }
 
 Write-Host "Step 6: Writing modified Assembly-CSharp.dll..."
@@ -744,25 +844,27 @@ $coreMod.Dispose()
 Write-Host "Step 7: Verifying written Assembly-CSharp.dll loads cleanly via dnlib..."
 $verifyMod = [dnlib.DotNet.ModuleDefMD]::Load($targetDll)
 try {
-    $vt = $verifyMod.Find("AlphaSpontaneousToggle", $true)
-    if ($null -eq $vt) { throw "Verification failed: AlphaSpontaneousToggle missing from written DLL." }
-    $vf = $verifyMod.Find("AlphaChatScrollFade", $true)
-    if ($null -eq $vf) { throw "Verification failed: AlphaChatScrollFade missing from written DLL." }
-
-    $vs = $verifyMod.Find("SettingsHandlerToggles", $true).FindMethod("Start")
-    $hasToggleCall = $vs.Body.Instructions | Where-Object { $_.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Call -and $_.Operand.ToString() -match "AlphaSpontaneousToggle::AttachBelow" } | Select-Object -First 1
-    if (-not $hasToggleCall) { throw "Verification failed: AttachBelow call missing from SettingsHandlerToggles.Start()." }
-
-    $vc = $verifyMod.Find("LLMUnitySamples.ChatBot", $true).FindMethod("Start")
-    $hasFadeCall = $vc.Body.Instructions | Where-Object { $_.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Call -and $_.Operand.ToString() -match "AlphaChatScrollFade::Attach" } | Select-Object -First 1
-    if (-not $hasFadeCall) { throw "Verification failed: Attach call missing from LLMUnitySamples.ChatBot.Start()." }
-
-    $vr = $verifyMod.Find($bridgeFullName, $true).FindMethod("RouteRequest")
-    $hasHealth = $vr.Body.Instructions | Where-Object { $_.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Ldstr -and $_.Operand -eq "/health" } | Select-Object -First 1
-    $hasPing = $vr.Body.Instructions | Where-Object { $_.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Ldstr -and $_.Operand -eq "/ping" } | Select-Object -First 1
-    if (-not $hasHealth -or -not $hasPing) { throw "Verification failed: /health or /ping missing from $bridgeFullName.RouteRequest()." }
-
-    foreach ($proxyTypeName in @("LLMUnitySamples.ChatBot", "SillyTavernLLMProxy", "SillyTavernChatAdapter")) {
+    if ($didStep5A) {
+        $vt = $verifyMod.Find("AlphaSpontaneousToggle", $true)
+        if ($null -eq $vt) { throw "Verification failed: AlphaSpontaneousToggle missing from written DLL." }
+        $vs = $verifyMod.Find("SettingsHandlerToggles", $true).FindMethod("Start")
+        $hasToggleCall = $vs.Body.Instructions | Where-Object { $_.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Call -and $_.Operand.ToString() -match "AlphaSpontaneousToggle::AttachBelow" } | Select-Object -First 1
+        if (-not $hasToggleCall) { throw "Verification failed: AttachBelow call missing from SettingsHandlerToggles.Start()." }
+    }
+    if ($didStep5B) {
+        $vf = $verifyMod.Find("AlphaChatScrollFade", $true)
+        if ($null -eq $vf) { throw "Verification failed: AlphaChatScrollFade missing from written DLL." }
+        $vc = $verifyMod.Find("LLMUnitySamples.ChatBot", $true).FindMethod("Start")
+        $hasFadeCall = $vc.Body.Instructions | Where-Object { $_.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Call -and $_.Operand.ToString() -match "AlphaChatScrollFade::Attach" } | Select-Object -First 1
+        if (-not $hasFadeCall) { throw "Verification failed: Attach call missing from LLMUnitySamples.ChatBot.Start()." }
+    }
+    if ($didStep5C) {
+        $vr = $verifyMod.Find($bridgeFullName, $true).FindMethod("RouteRequest")
+        $hasHealth = $vr.Body.Instructions | Where-Object { $_.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Ldstr -and $_.Operand -eq "/health" } | Select-Object -First 1
+        $hasPing = $vr.Body.Instructions | Where-Object { $_.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Ldstr -and $_.Operand -eq "/ping" } | Select-Object -First 1
+        if (-not $hasHealth -or -not $hasPing) { throw "Verification failed: /health or /ping missing from $bridgeFullName.RouteRequest()." }
+    }
+    foreach ($proxyTypeName in $rewrittenProxies) {
         $vCtor = $verifyMod.Find($proxyTypeName, $true).FindMethod(".ctor")
         $hasBridgeUrl = $vCtor.Body.Instructions | Where-Object { $_.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Ldstr -and $_.Operand -eq "http://127.0.0.1:5001" } | Select-Object -First 1
         $hasOldUrl = $vCtor.Body.Instructions | Where-Object { $_.OpCode -eq [dnlib.DotNet.Emit.OpCodes]::Ldstr -and $_.Operand -eq "http://127.0.0.1:8000" } | Select-Object -First 1
@@ -774,7 +876,7 @@ try {
     $badRefs = $verifyMod.GetAssemblyRefs() | Where-Object { $_.Name -match "tmp|Assembly-CSharp" }
     if ($badRefs) { throw ("Verification failed: stray assembly ref(s): " + ($badRefs.Name -join ", ")) }
 
-    Write-Host ("  Verified: AlphaSpontaneousToggle ({0} methods) & AlphaChatScrollFade ({1} methods) OK." -f $vt.Methods.Count, $vf.Methods.Count)
+    Write-Host ("  Verified OK (5A={0}, 5B={1}, 5C={2}, 5D={3} client(s))." -f $didStep5A, $didStep5B, $didStep5C, $rewrittenProxies.Count)
 }
 finally {
     $verifyMod.Dispose()
