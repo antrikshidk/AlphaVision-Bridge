@@ -45,7 +45,6 @@ def detect_local_paths() -> tuple[str, str, str]:
     """Auto-detect local MateEngine, optional SillyTavern, and bundled dnlib.dll paths."""
     drive_root = STUDIO_ROOT.parent
     me_candidates = [
-        drive_root / "MateEngineWin3.2 modded",
         drive_root / "MateEngine",
         drive_root / "mate_engine",
         Path.home() / "Desktop" / "MateEngine",

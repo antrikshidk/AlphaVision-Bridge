@@ -2,7 +2,7 @@
 
 Free, open-source community perception, cognition, and voice bridge mod for **MateEngine** (licensed under **GNU AGPL-3.0**).
 
-![AlphaVision-Studio v2.0 A-Life Nervous System Demo](alphavision_alife_demo.gif)
+![AlphaVision-Bridge v2.0 A-Life Nervous System Demo](alphavision_alife_demo.gif)
 
 > **MateEngine Pro License Compliance (Section 4):**
 > This repository contains **zero** MateEngine binaries, assets, decompiled code, or modified assemblies. To use the avatar bridge, you must provide your own official local installation of MateEngine. The bundled open-source patcher modifies your local `Assembly-CSharp.dll` on disk at runtime/setup (preserving `Assembly-CSharp.dll.orig` locally) solely to expose the local `:8787` bridge APIs and HUD polish hooks.
@@ -40,6 +40,18 @@ Free, open-source community perception, cognition, and voice bridge mod for **Ma
   - **Pre-Capture Window & Process Blocklist**: Checked *before* raw `mss`/OpenCV grabs or Gemini calls. Blocks banking/payment sites & apps (`checkout`, `payment`, `razorpay`, `netbanking`, `paytm`, `upi`, `bank`, `sbi`, `hdfc`, `icici`, `axis`), password/auth tools (`bitwarden`, `1password`, `keepass`, `passwords`, `login`, `otp`), private/incognito browsers (`Incognito`, `InPrivate`, `Private Browsing`, `Tor Browser`), and local secret files (`.env`, `id_rsa`, `credentials`). Blocked ticks emit `private_browsing` / `privacy_paused` telemetry so the A-Life brain stays quiet and never treats privacy pauses as "ignored" feedback.
   - **Local PII Scrubber & Pre-Upload CPU OCR Guard**: Scrubs window titles, chat messages, and OCR text locally — Luhn-verified 13–19 digit payment cards, Indian PAN (`[A-Z]{5}[0-9]{4}[A-Z]`), 12-digit Aadhaar numbers, and sensitive labels near values (`cvv`, `otp`, `pin`, `password`, `api_key`). Runs optional local CPU OCR (`rapidocr_onnxruntime` / `pytesseract`) right before uploading frames to Gemini and triggers a rate-limited zero-LLM `"Not looking."` reaction if a secret is detected.
   - **Global Hard-Pause Hotkey (`Ctrl+Shift+P`)**: Immediately freezes screen capture, skips all Gemini API calls, and shifts the A-Life brain into quiet/idle mode until toggled back on.
+
+---
+
+## Prerequisites
+
+- **Python 3.11+** ([python.org/downloads](https://www.python.org/downloads/) — check **"Add python.exe to PATH"** during install)
+- **Vision Brain:** A free **Gemini API key** ([aistudio.google.com](https://aistudio.google.com/apikey)) or a local OpenAI-compatible VLM server (**Ollama** / **LM Studio**)
+- **MateEngine:** Your own local installation ([shinyflvre/Mate-Engine Releases](https://github.com/shinyflvre/Mate-Engine/releases))
+  - *MateEngine 4.0.0 note:* The patcher (`oss_patcher/patch_mateengine_dll.ps1`) includes resilient class lookup + `[DIAG]` candidate reporting for 4.0.0+; if a patch step is skipped on a newer build, share the `[DIAG]` output in an issue so we can map renamed types.
+- **.NET Framework 4** (`csc.exe`, preinstalled on Windows 10/11) for compiling local MateEngine helper patches
+- **Privacy Hotkey:** Press **`Ctrl+Shift+P`** at any time to hard-pause capture, Gemini uploads, and A-Life ticks
+- **Optional NVIDIA GPU acceleration:** Default install uses CPU `onnxruntime` so Intel/AMD systems install quickly. NVIDIA users who want CUDA acceleration can run `pip install "onnxruntime-gpu[cuda,cudnn]>=1.20.0"` inside `.venv`.
 
 ---
 

@@ -1,12 +1,12 @@
 """
-scripts/make_launch_clip.py — Edit AlphaVision-Studio recording into launch clip
+scripts/make_launch_clip.py — Edit AlphaVision-Bridge recording into launch clip
 ==============================================================================
 Produces:
   - alphavision_alife_demo.mp4  (1920x1080, 30fps, libx264, yuv420p, crf 20, <10 MB)
   - alphavision_alife_demo.gif  (720px wide, 15fps, palettegen/paletteuse)
 
 Usage:
-    python scripts/make_launch_clip.py
+    python scripts/make_launch_clip.py <path-to-source-video.mp4>
 """
 
 from __future__ import annotations
@@ -18,7 +18,6 @@ import tempfile
 from pathlib import Path
 
 STUDIO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_SOURCE = Path(r"C:\Users\amgam\Videos\2026-12-28 21-57-38.mp4")
 OUT_MP4 = STUDIO_ROOT / "alphavision_alife_demo.mp4"
 OUT_GIF = STUDIO_ROOT / "alphavision_alife_demo.gif"
 FONT_PATH = "C\\:/Windows/Fonts/consola.ttf"
@@ -45,15 +44,15 @@ def _esc_drawtext(text: str) -> str:
     return text.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
 
 
-def build_clip(source: Path = DEFAULT_SOURCE) -> int:
+def build_clip(source: Path) -> int:
     if not source.exists():
         print(f"[ERROR] Source video not found: {source}", file=sys.stderr)
         return 1
 
     has_audio = _has_audio(source)
-    t_open = _esc_drawtext("AlphaVision-Studio v2.0 — CPU-only A-Life Nervous System")
+    t_open = _esc_drawtext("AlphaVision-Bridge v2.0 — CPU-only A-Life Nervous System")
     t_spike = _esc_drawtext("cortisol ↑ 63% · chat_dismissed · 899s cooldown")
-    t_end = _esc_drawtext("0 GPU VRAM · 0.19ms CPU tick · github.com/antrikshidk/AlphaVision-Studio")
+    t_end = _esc_drawtext("0 GPU VRAM · 0.19ms CPU tick · github.com/antrikshidk/AlphaVision-Bridge")
 
     # 1080p Lanczos upscale + clean minimal monospace overlays + gentle 0.5s fade-out
     vf = ",".join([
@@ -155,4 +154,7 @@ def build_clip(source: Path = DEFAULT_SOURCE) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(build_clip())
+    if len(sys.argv) < 2:
+        print("Usage: python scripts/make_launch_clip.py <path-to-source-video.mp4>", file=sys.stderr)
+        raise SystemExit(1)
+    raise SystemExit(build_clip(Path(sys.argv[1])))
