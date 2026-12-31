@@ -118,10 +118,11 @@ Write-Host ("[DIAG] Resolved ChatRequest : {0}" -f ($(if ($null -ne $chatReq) { 
 if ($null -eq $bridge -or $null -eq $chatReq) {
     Write-Host ""
     Write-Host "[ERROR] Could not locate MateEngineBridge and/or ChatRequest in '$srcDll'."
-    Write-Host "        You may be running the Steam build (MateEngine 5.1.5+), which has refactored"
-    Write-Host "        Assembly-CSharp.dll classes and is currently unsupported."
-    Write-Host "        Please point the patcher at the GitHub release of MateEngine (4.0.0) instead:"
-    Write-Host "        https://github.com/shinyflvre/Mate-Engine/releases"
+    Write-Host "        You appear to be running vanilla GitHub MateEngine 4.0.0 or Steam 5.1.5+,"
+    Write-Host "        neither of which contains the SillyTavern bridge classes (unsupported)."
+    Write-Host "        Please install LazyCodingKing/MateEngine-Sillytavern (MateEngine3.2win) via"
+    Write-Host "        the Setup Wizard or download it from:"
+    Write-Host "        https://github.com/LazyCodingKing/MateEngine-Sillytavern/releases/tag/MateEngine3.2win"
     $candidates = $allTypes | Where-Object {
         $_.Name -match "Bridge|Chat|Request|MateEngine" -or
         $_.FullName -match "Bridge|ChatRequest|MateEngine"

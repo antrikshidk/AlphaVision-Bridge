@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -19,6 +21,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QSlider,
     QStackedWidget,
@@ -26,6 +29,13 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+MATEENGINE_32_URL = (
+    "https://github.com/LazyCodingKing/MateEngine-Sillytavern/releases/download/"
+    "MateEngine3.2win/MateEngineWin3.2.7z"
+)
+EXT_MATEENGINE_URL = "https://github.com/LazyCodingKing/Extension-MateEngine"
+CHAT_PLUGIN_URL = "https://github.com/LazyCodingKing/mateengine-chat-plugin"
 
 STUDIO_ROOT = Path(__file__).resolve().parent.parent
 if str(STUDIO_ROOT) not in sys.path:
@@ -67,6 +77,130 @@ def detect_local_paths() -> tuple[str, str, str]:
     st_found = next((str(p) for p in st_candidates if (p / "server.js").exists()), "")
     dn_found = next((str(p) for p in dnlib_candidates if p.exists()), "")
     return me_found, st_found, dn_found
+
+
+def verify_modded_mateengine_dll(me_dir: str) -> tuple[bool, str]:
+    """Verify Assembly-CSharp.dll exists and contains MateEngineBridge / ChatRequest markers."""
+    if not me_dir:
+        return False, "MateEngine directory is empty."
+    dll = Path(me_dir) / "MateEngineX_Data" / "Managed" / "Assembly-CSharp.dll"
+    if not dll.exists():
+        return False, f"Missing DLL: {dll}"
+    try:
+        blob = dll.read_bytes()
+    except OSError as exc:
+        return False, f"Could not read DLL: {exc}"
+    has_bridge = b"MateEngineBridge" in blob
+    has_chatreq = b"ChatRequest" in blob
+    if has_bridge and has_chatreq:
+        return True, "Found MateEngineBridge & ChatRequest in Assembly-CSharp.dll."
+    missing = []
+    if not has_bridge:
+        missing.append("MateEngineBridge")
+    if not has_chatreq:
+        missing.append("ChatRequest")
+    return (
+        False,
+        f"Missing {', '.join(missing)} — this looks like vanilla MateEngine 4.0.0 or Steam 5.1.5+ (unsupported). "
+        "Download LazyCodingKing/MateEngine-Sillytavern (MateEngine3.2win) instead.",
+    )
+
+
+class MateEngineDownloadThread(QThread):
+    """Streams MateEngineWin3.2.7z (~186 MB) and extracts it off the GUI thread."""
+
+    progress = Signal(int, str)
+    finished_ok = Signal(bool, str)
+
+    def __init__(self, target_dir: str, url: str = MATEENGINE_32_URL):
+        super().__init__()
+        self.target_dir = Path(target_dir)
+        self.url = url
+
+    def _extract_archive(self, archive_path: Path, out_dir: Path) -> None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        # 1. Preferred: pure-Python py7zr
+        try:
+            import py7zr  # type: ignore
+
+            with py7zr.SevenZipFile(str(archive_path), mode="r") as zf:
+                zf.extractall(path=str(out_dir))
+            return
+        except ImportError:
+            pass
+
+        # 2. Fallback: system 7z.exe
+        seven_z = shutil.which("7z") or shutil.which("7za")
+        if seven_z:
+            res = subprocess.run(
+                [seven_z, "x", "-y", f"-o{out_dir}", str(archive_path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if res.returncode == 0:
+                return
+            raise RuntimeError(f"7z extraction failed: {res.stderr or res.stdout}")
+
+        # 3. Fallback: Windows bsdtar / tar
+        tar_bin = shutil.which("tar")
+        if tar_bin:
+            res = subprocess.run(
+                [tar_bin, "-xf", str(archive_path), "-C", str(out_dir)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if res.returncode == 0:
+                return
+            raise RuntimeError(f"tar extraction failed: {res.stderr or res.stdout}")
+
+        raise RuntimeError("No .7z extractor found. Install py7zr (`pip install py7zr`) or 7-Zip.")
+
+    def run(self):
+        try:
+            with tempfile.TemporaryDirectory(prefix="av_me32_") as tmp_dir:
+                archive = Path(tmp_dir) / "MateEngineWin3.2.7z"
+                self.progress.emit(2, "Connecting to GitHub release (MateEngine3.2win)...")
+                with requests.get(self.url, stream=True, timeout=30) as resp:
+                    resp.raise_for_status()
+                    total = int(resp.headers.get("content-length", 0))
+                    done = 0
+                    with archive.open("wb") as fh:
+                        for chunk in resp.iter_content(chunk_size=1024 * 512):
+                            if not chunk:
+                                continue
+                            fh.write(chunk)
+                            done += len(chunk)
+                            if total > 0:
+                                pct = min(80, int(done * 80 / total))
+                                self.progress.emit(pct, f"Downloading... {done / (1024*1024):.1f} / {total / (1024*1024):.1f} MB")
+                            else:
+                                self.progress.emit(40, f"Downloading... {done / (1024*1024):.1f} MB")
+
+                self.progress.emit(85, "Extracting MateEngineWin3.2.7z (this may take a moment)...")
+                self._extract_archive(archive, self.target_dir)
+
+                # Locate actual folder containing MateEngineX.exe (archive may wrap a subfolder)
+                resolved = self.target_dir
+                if not (resolved / "MateEngineX.exe").exists():
+                    exe_match = next(resolved.rglob("MateEngineX.exe"), None)
+                    if exe_match is not None:
+                        resolved = exe_match.parent
+
+                ok_dll, msg = verify_modded_mateengine_dll(str(resolved))
+                if ok_dll:
+                    self.progress.emit(100, "Ready! MateEngine 3.2 verified.")
+                    self.finished_ok.emit(True, str(resolved))
+                else:
+                    self.progress.emit(100, "Extracted, but DLL check failed.")
+                    self.finished_ok.emit(False, msg)
+        except Exception as exc:
+            self.finished_ok.emit(False, f"Download/extract failed: {exc}")
 
 
 class PatchWorkerThread(QThread):
@@ -199,6 +333,7 @@ class SetupWizardDialog(QDialog):
         self.config: StudioConfig = config or load_studio_config()
         self._rvc_models: List[Dict[str, str]] = list_rvc_models()
         self._patch_thread: Optional[PatchWorkerThread] = None
+        self._dl_thread: Optional[MateEngineDownloadThread] = None
         self._verify_thread: Optional[GeminiVerifyThread] = None
         self._probe_thread: Optional[LocalVLMProbeThread] = None
         self._voice_thread: Optional[VoiceTestThread] = None
@@ -251,10 +386,8 @@ class SetupWizardDialog(QDialog):
         btn_row1 = QHBoxLayout()
         self.detect_btn = QPushButton("Auto-Detect Paths")
         self.detect_btn.clicked.connect(self._on_auto_detect)
-        self.download_me_btn = QPushButton("Download MateEngine")
-        self.download_me_btn.clicked.connect(
-            lambda: QDesktopServices.openUrl(QUrl("https://github.com/shinyflvre/Mate-Engine/releases"))
-        )
+        self.download_me_btn = QPushButton("Download MateEngine 3.2 (Modded)")
+        self.download_me_btn.clicked.connect(self._on_download_mateengine)
         self.patch_btn = QPushButton("Verify / Apply Bridge Patch")
         self.patch_btn.setObjectName("PatchBtn")
         self.patch_btn.clicked.connect(self._on_apply_patch)
@@ -263,9 +396,35 @@ class SetupWizardDialog(QDialog):
         btn_row1.addWidget(self.patch_btn)
         f1.addRow(btn_row1)
 
+        self.dl_progress = QProgressBar()
+        self.dl_progress.setRange(0, 100)
+        self.dl_progress.setValue(0)
+        self.dl_progress.setVisible(False)
+        f1.addRow("Download:", self.dl_progress)
+
+        st_card = QLabel(
+            "<b>Required SillyTavern Companions</b> (vanilla 4.0.0 &amp; Steam 5.1.5+ are unsupported):<br>"
+            f"1. <a href='{EXT_MATEENGINE_URL}' style='color:#00f0ff'>Extension-MateEngine</a> "
+            "→ <code>SillyTavern/public/scripts/extensions/third-party/Extension-MateEngine/</code><br>"
+            f"2. <a href='{CHAT_PLUGIN_URL}' style='color:#00f0ff'>mateengine-chat-plugin</a> "
+            "→ <code>SillyTavern/plugins/</code><br>"
+            "3. <code>config.yaml</code> flags: "
+            "<code>enableServerPlugins: true</code>, <code>disableCsrfProtection: true</code>, "
+            "<code>whitelistMode: false</code><br>"
+            "4. Local API check: MateEngine listens on <code>http://127.0.0.1:8787</code> "
+            "(e.g. <code>POST /api/custom-animation</code>)."
+        )
+        st_card.setOpenExternalLinks(True)
+        st_card.setWordWrap(True)
+        st_card.setStyleSheet(
+            "background: #0f172a; border: 1px solid #1e293b; border-radius: 6px; "
+            "padding: 8px 10px; color: #cbd5e1; font-size: 11px;"
+        )
+        f1.addRow(st_card)
+
         self.patch_log = QTextEdit()
         self.patch_log.setReadOnly(True)
-        self.patch_log.setMinimumHeight(140)
+        self.patch_log.setMinimumHeight(110)
         f1.addRow(self.patch_log)
         s1_lay.addWidget(g1)
         self.stack.addWidget(s1)
@@ -454,12 +613,50 @@ class SetupWizardDialog(QDialog):
             self.dn_edit.setText(dn_path)
         self.patch_log.append(f"[DETECT] MateEngine={me_dir or 'Not found'} | dnlib={dn_path or 'Not found'}")
 
+    def _on_download_mateengine(self):
+        dest = QFileDialog.getExistingDirectory(
+            self,
+            "Choose Folder to Extract MateEngine 3.2 (Modded)",
+            self.me_edit.text().strip() or str(STUDIO_ROOT.parent),
+        )
+        if not dest:
+            return
+        self.download_me_btn.setEnabled(False)
+        self.patch_btn.setEnabled(False)
+        self.dl_progress.setVisible(True)
+        self.dl_progress.setValue(0)
+        self.patch_log.append(f"[DOWNLOAD] Streaming MateEngineWin3.2.7z into {dest}...")
+        self._dl_thread = MateEngineDownloadThread(dest, MATEENGINE_32_URL)
+        self._dl_thread.progress.connect(self._on_dl_progress)
+        self._dl_thread.finished_ok.connect(self._on_dl_done)
+        self._dl_thread.start()
+
+    def _on_dl_progress(self, pct: int, msg: str):
+        self.dl_progress.setValue(pct)
+        self.dl_progress.setFormat(f"{pct}% — {msg}")
+
+    def _on_dl_done(self, ok: bool, payload: str):
+        self.download_me_btn.setEnabled(True)
+        if ok:
+            self.me_edit.setText(payload)
+            self.patch_btn.setEnabled(True)
+            self.patch_log.append(f"[OK] Extracted and verified MateEngine 3.2 at: {payload}")
+        else:
+            self.patch_btn.setEnabled(True)
+            self.patch_log.append(f"[ERROR] {payload}")
+
     def _on_apply_patch(self):
         me_dir = self.me_edit.text().strip()
         dn_path = self.dn_edit.text().strip()
         if not me_dir:
-            self.patch_log.append("[ERROR] Select your MateEngine directory first.")
+            self.patch_log.append("[ERROR] Select your MateEngine 3.2 (Modded) directory first.")
             return
+        ok_dll, dll_msg = verify_modded_mateengine_dll(me_dir)
+        if not ok_dll:
+            self.patch_log.append(f"[BLOCKED] {dll_msg}")
+            QMessageBox.warning(self, "Unsupported MateEngine Build", dll_msg)
+            return
+        self.patch_log.append(f"[CHECK] {dll_msg}")
         reply = QMessageBox.question(
             self,
             "Apply MateEngine Bridge Patch",

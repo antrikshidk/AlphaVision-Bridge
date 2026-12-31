@@ -47,8 +47,19 @@ Free, open-source community perception, cognition, and voice bridge mod for **Ma
 
 - **Python 3.11+** ([python.org/downloads](https://www.python.org/downloads/) — check **"Add python.exe to PATH"** during install)
 - **Vision Brain:** A free **Gemini API key** ([aistudio.google.com](https://aistudio.google.com/apikey)) or a local OpenAI-compatible VLM server (**Ollama** / **LM Studio**)
-- **MateEngine:** Your own local installation ([shinyflvre/Mate-Engine Releases](https://github.com/shinyflvre/Mate-Engine/releases))
-  - *Compatibility note:* `AlphaVision-Bridge v2.0` targets the **GitHub release of MateEngine (4.0.0)**. The **Steam build (5.1.5+)** has refactored `Assembly-CSharp.dll` classes (`MateEngineBridge` / `ChatRequest` removed) and is currently unsupported.
+- **MateEngine 3.2 (SillyTavern-modded fork):** **`LazyCodingKing/MateEngine-Sillytavern`** ([`MateEngine3.2win`](https://github.com/LazyCodingKing/MateEngine-Sillytavern/releases/download/MateEngine3.2win/MateEngineWin3.2.7z), ~186 MB `.7z`)
+  - The Setup Wizard (`python run.py`) **automatically downloads and extracts `MateEngineWin3.2.7z`** for you!
+  - *Compatibility note:* **Vanilla GitHub MateEngine 4.0.0** and **Steam 5.1.5+** are **unsupported** because both lack the `MateEngineBridge` and `ChatRequest` classes required by the bridge patcher.
+- **Companion SillyTavern Add-ons (Optional / Required if using SillyTavern):**
+  - Extension: [`LazyCodingKing/Extension-MateEngine`](https://github.com/LazyCodingKing/Extension-MateEngine) → install into `SillyTavern/public/scripts/extensions/third-party/Extension-MateEngine/`
+  - Server Plugin: [`LazyCodingKing/mateengine-chat-plugin`](https://github.com/LazyCodingKing/mateengine-chat-plugin) → install into `SillyTavern/plugins/`
+  - Required SillyTavern `config.yaml` flags:
+    ```yaml
+    enableServerPlugins: true
+    disableCsrfProtection: true
+    whitelistMode: false
+    ```
+  - MateEngine listens on `http://127.0.0.1:8787` (e.g., `POST /api/custom-animation`).
 - **.NET Framework 4** (`csc.exe`, preinstalled on Windows 10/11) for compiling local MateEngine helper patches
 - **Privacy Hotkey:** Press **`Ctrl+Shift+P`** at any time to hard-pause capture, Gemini uploads, and A-Life ticks
 - **Optional NVIDIA GPU acceleration:** Default install uses CPU `onnxruntime` so Intel/AMD systems install quickly. NVIDIA users who want CUDA acceleration can run `pip install "onnxruntime-gpu[cuda,cudnn]>=1.20.0"` inside `.venv`.
